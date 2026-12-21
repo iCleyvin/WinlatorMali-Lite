@@ -22,7 +22,8 @@ public final class ErrorReport {
     private static final String PREFS = "error_report";
     private static final String KEY_TITLE = "pending_title";
     private static final String KEY_DETAIL = "pending_detail";
-    private static final int MAX_VISIBLE_LINES = 16;
+    // At most this share of the screen's height for the text, so the button stays on screen (854x480 too).
+    private static final float MAX_TEXT_SHARE = 0.4f;
 
     private ErrorReport() {}
 
@@ -50,7 +51,7 @@ public final class ErrorReport {
             dialog.setCancelable(onClose == null);
             TextView message = dialog.findViewById(R.id.TVMessage);
             if (message != null) {
-                message.setMaxLines(MAX_VISIBLE_LINES);
+                message.setMaxHeight((int) (activity.getResources().getDisplayMetrics().heightPixels * MAX_TEXT_SHARE));
                 message.setVerticalScrollBarEnabled(true);
                 message.setTextIsSelectable(true);
             }
