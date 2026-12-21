@@ -241,6 +241,14 @@
             </FrameLayout>
 
             <Button
+                android:id="@+id/BTHudFpsOnly"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/hud_fps_only"
+                android:layout_marginTop="16dp"
+                style="@style/ButtonNeutral" />
+
+            <Button
                 android:id="@+id/BTHudReset"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

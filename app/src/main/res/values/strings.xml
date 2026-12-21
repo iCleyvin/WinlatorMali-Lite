@@ -719,6 +719,7 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="search">Search</string>
     <string name="refresh">Refresh</string>
     <!-- Winlator Mali Lite: per-container tuning that needs root -->
+    <string name="hud_fps_only">FPS only</string>
     <string name="root_tuning">Root only</string>
     <string name="root_tuning_note">These options need root and only apply while this container\'s game is in front. They are undone when you leave the game. Without root, use Settings &gt; Non-Root Performance Enhancements.</string>
     <string name="root_cpu_cap">Top speed of cores %1$s (up to %2$s)</string>

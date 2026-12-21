@@ -1271,6 +1271,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
 
+        // Winlator Mali Lite: one tap leaves only the frame rate, small, on screen.
+        dialog.findViewById(R.id.BTHudFpsOnly).setOnClickListener(v -> {
+            cbEnable.setChecked(true);
+            cbFps.setChecked(true);
+            for (CheckBox other : new CheckBox[]{cbGpu, cbCpu, cbRam, cbBatt, cbBattPct, cbRend, cbGraph, cbWrapper, cbCpuTemp, cbLows}) {
+                other.setChecked(false);
+            }
+            cbCompact.setChecked(false);
+        });
+
         dialog.findViewById(R.id.BTHudReset).setOnClickListener(v -> {
             frameRating.forceReset();
             
