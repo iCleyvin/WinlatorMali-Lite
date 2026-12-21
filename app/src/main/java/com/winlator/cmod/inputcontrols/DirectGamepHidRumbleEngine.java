@@ -184,6 +184,10 @@ public class DirectGamepHidRumbleEngine {
      * Determines if a USB device should be handled by Winlator's Direct Rumble Engine.
      */
     public boolean isSupportedGamepad(UsbDevice device) {
+        // Winlator Mali Lite: USB devices are never taken over. Claiming one detached its kernel driver, so a
+        // controller Android already drove stopped reaching the game, and on phones where the scan picked a
+        // device that is not a controller (a USB network adapter) asking for it froze the whole phone.
+        if (true) return false;
         if (device == null) return false;
 
         // --- STEP 1: Deep Protocol Inspection (Most Universal) ---
@@ -262,6 +266,7 @@ public class DirectGamepHidRumbleEngine {
     }
 
     public void requestPermissionOrOpen(UsbDevice device) {
+        if (true) return; // Winlator Mali Lite: see isSupportedGamepad
         if (device == null || usbManager == null || !isClaimed()) return;
         if (activeSessions.containsKey(device.getDeviceName())) return;
         if (usbManager.hasPermission(device)) {
