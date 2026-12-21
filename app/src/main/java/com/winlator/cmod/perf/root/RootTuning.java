@@ -36,7 +36,11 @@ public final class RootTuning {
     private static final String CPUFREQ = "/sys/devices/system/cpu/cpufreq";
     private static final String MTK_GPU_FLOOR = "/sys/kernel/ged/hal/custom_boost_gpu_freq";
     private static final String UCLAMP_MIN = "/dev/cpuctl/top-app/cpu.uclamp.min";
-    private static final String RESTORE_NAME = "root_tuning_restore.sh";
+    private static final String RESTORE_NAME = "root_tuning_original.txt";
+    private static final Pattern RESTORABLE_PATH = Pattern.compile(
+        "/sys/devices/system/cpu/cpufreq/policy\\d+/scaling_max_freq|/sys/kernel/ged/hal/custom_boost_gpu_freq"
+        + "|/sys/class/devfreq/[A-Za-z0-9._:-]+/min_freq|/dev/cpuctl/top-app/cpu\\.uclamp\\.min");
+    private static final Pattern NUMBER = Pattern.compile("\\d{1,12}(\\.\\d{1,4})?");
     private static final Pattern MTK_LEVEL = Pattern.compile("\\[(\\d+)\\]\\s*freq\\s*[:=]\\s*(\\d+)");
 
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
@@ -205,14 +209,16 @@ public final class RootTuning {
 
     private static void applyNow(Profile profile, File restore) {
         StringBuilder sh = new StringBuilder();
-        String r = quote(restore.getAbsolutePath());
-        // Keep what the phone had, once per session, for every value this class can change.
-        sh.append("R=").append(r).append('\n')
-          .append("if [ ! -f \"$R\" ]; then : > \"$R.tmp\"\n")
-          .append("  for f in ").append(CPUFREQ).append("/policy*/scaling_max_freq ").append(MTK_GPU_FLOOR)
-          .append(" /sys/class/devfreq/*/min_freq ").append(UCLAMP_MIN).append("; do\n")
-          .append("    [ -w \"$f\" ] && echo \"echo $(cat \"$f\") > $f\" >> \"$R.tmp\"\n")
-          .append("  done; mv \"$R.tmp\" \"$R\"; fi\n");
+        // Read what the phone has now, once per session, as plain "path value" lines. They are saved as data and
+        // checked again before restoring: nothing the app (or a Windows program running as the app) can write is
+        // ever run by root.
+        boolean saveOriginal = !restore.exists();
+        if (saveOriginal) {
+            sh.append("for f in ").append(CPUFREQ).append("/policy*/scaling_max_freq ").append(MTK_GPU_FLOOR)
+              .append(" /sys/class/devfreq/*/min_freq ").append(UCLAMP_MIN).append("; do\n")
+              .append("  [ -w \"$f\" ] && echo \"saved $f $(cat \"$f\")\"\n")
+              .append("done\n");
+        }
         for (Map.Entry<String, Integer> e : profile.cpuCaps.entrySet()) {
             sh.append("echo ").append(e.getValue()).append(" > ").append(CPUFREQ).append('/').append(e.getKey()).append("/scaling_max_freq\n");
         }
@@ -226,15 +232,53 @@ public final class RootTuning {
         }
         if (profile.uclampMin >= 0) sh.append("echo ").append(profile.uclampMin).append(" > ").append(UCLAMP_MIN).append('\n');
         sh.append("true");
-        if (RootShell.run(sh.toString()) == null) Log.w(TAG, "Could not apply the root tuning (root refused?)");
-        else Log.d(TAG, "Root tuning applied");
+        String out = RootShell.run(sh.toString());
+        if (out == null) {
+            Log.w(TAG, "Could not apply the root tuning (root refused?)");
+            return;
+        }
+        if (saveOriginal) {
+            StringBuilder saved = new StringBuilder();
+            for (String line : out.split("\n")) {
+                String[] parts = line.trim().split("\\s+");
+                if (parts.length == 3 && parts[0].equals("saved") && isRestorable(parts[1], parts[2])) {
+                    saved.append(parts[1]).append(' ').append(parts[2]).append('\n');
+                }
+            }
+            try {
+                Files.write(restore.toPath(), saved.toString().getBytes(StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                Log.w(TAG, "Could not keep the original values: " + e.getMessage());
+            }
+        }
+        Log.d(TAG, "Root tuning applied");
     }
 
     private static void restoreNow(File restore) {
         if (!restore.exists()) return;
-        String r = quote(restore.getAbsolutePath());
-        if (RootShell.run("sh " + r + "; rm -f " + r) == null) Log.w(TAG, "Could not restore the root tuning");
-        else Log.d(TAG, "Root tuning restored");
+        StringBuilder sh = new StringBuilder();
+        try {
+            for (String line : new String(Files.readAllBytes(restore.toPath()), StandardCharsets.UTF_8).split("\n")) {
+                String[] parts = line.trim().split("\\s+");
+                if (parts.length == 2 && isRestorable(parts[0], parts[1])) {
+                    sh.append("echo ").append(parts[1]).append(" > ").append(parts[0]).append('\n');
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not read the original values: " + e.getMessage());
+        }
+        sh.append("true");
+        if (RootShell.run(sh.toString()) == null) {
+            Log.w(TAG, "Could not restore the root tuning");
+            return;
+        }
+        restore.delete();
+        Log.d(TAG, "Root tuning restored");
+    }
+
+    /** Only the files this class changes, and only plain numbers, may be written back. */
+    private static boolean isRestorable(String path, String value) {
+        return RESTORABLE_PATH.matcher(path).matches() && NUMBER.matcher(value).matches();
     }
 
     // ---- Helpers ----
@@ -283,7 +327,4 @@ public final class RootTuning {
         try { return value == null || value.isEmpty() ? fallback : Integer.parseInt(value.trim()); } catch (NumberFormatException e) { return fallback; }
     }
 
-    private static String quote(String path) {
-        return "'" + path.replace("'", "'\\''") + "'";
-    }
 }
