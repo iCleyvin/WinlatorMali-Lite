@@ -16,6 +16,7 @@ Winlator Mali runs Windows games on Android phones with Mali GPUs (MediaTek, Exy
 - **Holding a controller button no longer stalls the game.** A button the game had used was reported to Android as unhandled, so Android turned a held B into Back on every repeat, 20 times a second. On HyperOS each one froze the screen for 84 to 141 ms. Now the game keeps the button.
 - **Its own app and icon.** It installs as `dev.cleyvin.winlator`, next to the original Winlator Mali, and each app keeps its own containers.
 - **A DXVK made for Mali GPUs.** The `1.10.3-mali` DXVK version changes only the 32-bit Direct3D 9 library: it overlaps render passes, breaks them less often and remembers occlusion answers. Old Direct3D 9 games (Unreal Engine 3 above all) run faster on Mali; it adds no frame rate limit. Source and details in [`dxvk-mali/`](dxvk-mali/).
+- **"FPS only" in the HUD.** One button in the in-game HUD settings leaves only the frame rate on screen, small, so you can see how a game runs without covering it.
 - **Root-only tuning per container.** On rooted phones, a container's Advanced tab gets a "Root only" section: a top speed for each group of CPU cores, a lowest GPU speed and the uclamp boost, listing only the speeds the phone reports. They apply while that game is in front and are undone when you leave it. Lowering the CPU top speed can keep a hot phone from throttling hard. Without root the section is hidden; the non-root options under Settings stay as they were.
 
 ## Install
