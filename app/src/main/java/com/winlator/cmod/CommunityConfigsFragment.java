@@ -691,7 +691,9 @@ public class CommunityConfigsFragment extends Fragment {
                         Toast.makeText(getContext(), "Imported with minor errors.", Toast.LENGTH_SHORT).show();
                     }
                 } else {
-                    Toast.makeText(getContext(), "Import failed.", Toast.LENGTH_LONG).show();
+                    String reason = activity.getContainerManager().getLastError();
+                    if (reason != null) com.winlator.cmod.core.ErrorReport.show(activity, getString(R.string.error_container_not_created), reason);
+                    else Toast.makeText(getContext(), "Import failed.", Toast.LENGTH_LONG).show();
                 }
             });
         });

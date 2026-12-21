@@ -12,6 +12,7 @@ import com.winlator.cmod.container.ContainerManager;
 import com.winlator.cmod.contents.AdrenotoolsManager;
 import com.winlator.cmod.core.AppUtils;
 import com.winlator.cmod.core.DownloadProgressDialog;
+import com.winlator.cmod.core.ErrorReport;
 import com.winlator.cmod.core.FileUtils;
 import com.winlator.cmod.core.PreloaderDialog;
 import com.winlator.cmod.core.TarCompressorUtils;
@@ -45,7 +46,9 @@ public abstract class ImageFsInstaller {
         }
     }
 
-    public static void installWineFromAssets(final MainActivity activity) {
+    /** Returns what could not be installed, one line each; empty when everything went in. */
+    public static String installWineFromAssets(final MainActivity activity) {
+        StringBuilder problems = new StringBuilder();
         String[] versions = activity.getResources().getStringArray(R.array.wine_entries);
         File rootDir = ImageFs.find(activity).getRootDir();
         for (String version : versions) {
@@ -53,19 +56,33 @@ public abstract class ImageFsInstaller {
             try {
                 java.io.InputStream is = activity.getAssets().open(assetName);
                 is.close();
-                File outFile = new File(rootDir, "/opt/" + version);
-                outFile.mkdirs();
-                TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, assetName, outFile);
-            } catch (Exception ignored) {}
+            } catch (Exception notBundled) {
+                continue; // Only some Wine versions ship inside the APK; the rest are downloaded later.
+            }
+            File outFile = new File(rootDir, "/opt/" + version);
+            outFile.mkdirs();
+            if (!TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, assetName, outFile))
+                problems.append(version).append(": ").append(TarCompressorUtils.getLastError()).append('\n');
         }
+        return problems.toString();
     }
 
-    public static void installDriversFromAssets(final MainActivity activity) {
+    /** Returns what could not be installed, one line each; empty when everything went in. */
+    public static String installDriversFromAssets(final MainActivity activity) {
+        StringBuilder problems = new StringBuilder();
         AdrenotoolsManager adrenotoolsManager = new AdrenotoolsManager(activity);
         String[] adrenotoolsAssetDrivers = activity.getResources().getStringArray(R.array.wrapper_graphics_driver_version_entries);
 
-        for (String driver : adrenotoolsAssetDrivers)
-            adrenotoolsManager.extractDriverFromResources(driver);
+        for (String driver : adrenotoolsAssetDrivers) {
+            // Drivers that are not built in are downloaded later; only a built-in one that fails to extract matters.
+            if (!adrenotoolsManager.extractDriverFromResources(driver) && !isMissingAsset(TarCompressorUtils.getLastError()))
+                problems.append(driver).append(": ").append(TarCompressorUtils.getLastError()).append('\n');
+        }
+        return problems.toString();
+    }
+
+    private static boolean isMissingAsset(String error) {
+        return error == null || error.startsWith("The app has no built-in file");
     }
 
     public static void installFromAssets(final MainActivity activity) {
@@ -95,13 +112,19 @@ public abstract class ImageFsInstaller {
                 });
 
                 if (success) {
-                    installWineFromAssets(activity);
-                    installDriversFromAssets(activity);
-                    imageFs.createImgVersionFile(LATEST_VERSION);
+                    String problems = installWineFromAssets(activity) + installDriversFromAssets(activity);
+                    if (!imageFs.createImgVersionFile(LATEST_VERSION))
+                        problems += activity.getString(R.string.error_imgversion_not_written, imageFs.getImgVersionFile().getPath()) + "\n";
                     FileUtils.symlink("libSDL2-2.0.so", new File(imageFs.getLibDir(), "libSDL2-2.0.so.0").getAbsolutePath());
                     resetContainerImgVersions(activity);
+                    if (!problems.isEmpty())
+                        ErrorReport.show(activity, activity.getString(R.string.error_install_partly_title), problems.trim() + "\n\n" + activity.getString(R.string.error_check_space_hint));
                 }
-                else AppUtils.showToast(activity, R.string.unable_to_install_system_files);
+                else ErrorReport.show(activity, activity.getString(R.string.unable_to_install_system_files),
+                        TarCompressorUtils.getLastError() + "\n\n" + activity.getString(R.string.error_install_system_hint, com.winlator.cmod.core.StringUtils.formatBytes(rootDir.getUsableSpace())));
+            } catch (Exception e) {
+                ErrorReport.show(activity, activity.getString(R.string.unable_to_install_system_files), ErrorReport.describe(e)
+                        + "\n\n" + activity.getString(R.string.error_install_system_hint, com.winlator.cmod.core.StringUtils.formatBytes(rootDir.getUsableSpace())));
             } finally {
                 isInstalling.set(false);
                 dialog.closeOnUiThread();
@@ -151,4 +174,4 @@ public abstract class ImageFsInstaller {
         }
         else rootDir.mkdirs();
     }
-}
+}

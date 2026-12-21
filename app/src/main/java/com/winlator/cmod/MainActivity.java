@@ -72,6 +72,8 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         super.onCreate(savedInstanceState);
         // Undo root tuning a game left in place if the app died before restoring it
         com.winlator.cmod.perf.root.RootTuning.restoreLeftover(this);
+        // Why the last game session ended, when it ended on its own (kept across the app restart that ends a session)
+        com.winlator.cmod.core.ErrorReport.showPending(this);
 
         // Get shared preferences
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);

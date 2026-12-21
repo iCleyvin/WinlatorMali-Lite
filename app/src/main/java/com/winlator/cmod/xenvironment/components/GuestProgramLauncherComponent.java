@@ -53,6 +53,9 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private String box64Preset = Box64Preset.COMPATIBILITY;
     private String fexcorePreset = FEXCorePreset.INTERMEDIATE;
     private Callback<Integer> terminationCallback;
+    // Winlator Mali Lite: the guest's last output lines and why it could not start, to explain a session that ends.
+    private final com.winlator.cmod.core.OutputTail outputTail = new com.winlator.cmod.core.OutputTail(40);
+    private volatile String startError;
     private static final Object lock = new Object();
     private final ContentsManager contentsManager;
     private final ContentProfile wineProfile;
@@ -86,12 +89,16 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         if (!box64Version.equals(container.getExtra("box64Version"))) {
             ContentProfile profile = contentsManager.getProfileByEntryName("Box64-" + box64Version);
             if (profile == null) profile = contentsManager.getProfileByEntryName("box64-" + box64Version);
+            boolean ok = true;
             if (profile != null)
                 contentsManager.applyContent(profile);
             else
-                TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, "box64/box64-" + box64Version + ".tzst", rootDir);
-            container.putExtra("box64Version", box64Version);
-            container.saveData();
+                ok = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, "box64/box64-" + box64Version + ".tzst", rootDir);
+            if (ok) {
+                container.putExtra("box64Version", box64Version);
+                container.saveData();
+            }
+            else reportMissing("Box64 " + box64Version);
         }
 
         // Set execute permissions for box64 just in case
@@ -99,6 +106,12 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         if (box64File.exists()) {
             FileUtils.chmod(box64File, 0755);
         }
+    }
+
+    /** The version is not marked as installed, so the next start tries again. */
+    private static void reportMissing(String what) {
+        com.winlator.cmod.core.ErrorReport.addSessionProblem(what + " could not be installed: " + TarCompressorUtils.getLastError()
+            + "\nInstall it from Contents, or pick another version in the container settings.");
     }
 
     private void extractEmulatorsDlls() {;
@@ -121,23 +134,31 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         if (!wowbox64Version.equals(container.getExtra("box64Version"))) {
             ContentProfile profile = contentsManager.getProfileByEntryName("WOWBox64-" + wowbox64Version);
             if (profile == null) profile = contentsManager.getProfileByEntryName("wowbox64-" + wowbox64Version);
+            boolean ok = true;
             if (profile != null)
                 contentsManager.applyContent(profile);
             else
-                TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, environment.getContext(), "wowbox64/wowbox64-" + wowbox64Version + ".tzst", system32dir);
-            container.putExtra("box64Version", wowbox64Version);
-            containerDataChanged = true;
+                ok = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, environment.getContext(), "wowbox64/wowbox64-" + wowbox64Version + ".tzst", system32dir);
+            if (ok) {
+                container.putExtra("box64Version", wowbox64Version);
+                containerDataChanged = true;
+            }
+            else reportMissing("WowBox64 " + wowbox64Version);
         }
 
         if (!fexcoreVersion.equals(container.getExtra("fexcoreVersion"))) {
             ContentProfile profile = contentsManager.getProfileByEntryName("FEXCore-" + fexcoreVersion);
             if (profile == null) profile = contentsManager.getProfileByEntryName("fexcore-" + fexcoreVersion);
+            boolean ok = true;
             if (profile != null)
                 contentsManager.applyContent(profile);
             else
-                TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, environment.getContext(), "fexcore/fexcore-" + fexcoreVersion + ".tzst", system32dir);
-            container.putExtra("fexcoreVersion", fexcoreVersion);
-            containerDataChanged = true;
+                ok = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, environment.getContext(), "fexcore/fexcore-" + fexcoreVersion + ".tzst", system32dir);
+            if (ok) {
+                container.putExtra("fexcoreVersion", fexcoreVersion);
+                containerDataChanged = true;
+            }
+            else reportMissing("FEXCore " + fexcoreVersion);
         }
 
         // Re-stamp the shared FEX unixlib .so slot to match the effective FEXCore version
@@ -218,6 +239,12 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             if (pid > 0) {
                 com.winlator.cmod.perf.PerformanceManager.updateGuestPid(null, pid);
             }
+            else {
+                // Nothing will ever draw: end the session now and say why, instead of a black screen.
+                startError = ProcessHelper.getLastExecError();
+                if (startError == null) startError = "unknown error";
+                if (terminationCallback != null) terminationCallback.call(-1);
+            }
         }
     }
 
@@ -281,6 +308,15 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             }
         }
         return ldPreload;
+    }
+
+    public com.winlator.cmod.core.OutputTail getOutputTail() {
+        return outputTail;
+    }
+
+    /** Why the guest program could not be started (the command and the system's error), or null. */
+    public String getStartError() {
+        return startError;
     }
 
     public Callback<Integer> getTerminationCallback() {
@@ -543,7 +579,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
             if (terminationCallback != null)
                 terminationCallback.call(status);
-        });
+        }, outputTail);
     }
 
     /**

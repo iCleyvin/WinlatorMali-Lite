@@ -1,0 +1,126 @@
+package com.winlator.cmod.core;
+
+import android.app.Activity;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.util.Log;
+import android.view.View;
+import android.widget.TextView;
+
+import com.winlator.cmod.R;
+import com.winlator.cmod.contentdialog.ContentDialog;
+
+/**
+ * Winlator Mali Lite: every failure the player can run into ends in a message that says what failed, with the
+ * error itself (file, command, exit code, output) and what to do. Nothing fails in silence.
+ */
+public final class ErrorReport {
+    private static final String TAG = "ErrorReport";
+    private static final String PREFS = "error_report";
+    private static final String KEY_TITLE = "pending_title";
+    private static final String KEY_DETAIL = "pending_detail";
+    private static final int MAX_VISIBLE_LINES = 16;
+
+    private ErrorReport() {}
+
+    /** A dialog that stays until the player closes it; its text can be selected and copied. Any thread. */
+    public static void show(Activity activity, String title, String detail) {
+        show(activity, title, detail, null);
+    }
+
+    /** As show(), running onClose (if any) when the player closes it. */
+    public static void show(Activity activity, String title, String detail, Runnable onClose) {
+        Log.e(TAG, title + ": " + detail);
+        if (activity == null) return;
+        activity.runOnUiThread(() -> {
+            if (activity.isFinishing() || activity.isDestroyed()) {
+                // The screen is going away: a dialog can't be attached to it, so a toast carries the message.
+                AppUtils.showToast(activity.getApplicationContext(), title + ": " + detail);
+                if (onClose != null) onClose.run();
+                return;
+            }
+            ContentDialog dialog = new ContentDialog(activity);
+            dialog.setTitle(title);
+            dialog.setMessage(toHtml(detail));
+            dialog.findViewById(R.id.BTCancel).setVisibility(View.GONE);
+            dialog.setOnConfirmCallback(onClose);
+            dialog.setCancelable(onClose == null);
+            TextView message = dialog.findViewById(R.id.TVMessage);
+            if (message != null) {
+                message.setMaxLines(MAX_VISIBLE_LINES);
+                message.setVerticalScrollBarEnabled(true);
+                message.setTextIsSelectable(true);
+            }
+            dialog.show();
+        });
+    }
+
+    /** A short message over whatever is on screen, for failures in the middle of a game. Any thread. */
+    public static void toast(Context context, String text) {
+        Log.e(TAG, text);
+        if (context == null) return;
+        Context app = context.getApplicationContext();
+        new Handler(Looper.getMainLooper()).post(() -> AppUtils.showToast(app, text));
+    }
+
+    /**
+     * Keeps a report for the next start of the app: a game session ends by restarting the app process, which
+     * would take any dialog shown now with it. Written synchronously for that reason.
+     */
+    public static void saveForNextStart(Context context, String title, String detail) {
+        Log.e(TAG, title + ": " + detail);
+        if (context == null) return;
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_TITLE, title)
+            .putString(KEY_DETAIL, detail)
+            .commit();
+    }
+
+    /** Shows (once) a report kept by saveForNextStart. */
+    public static void showPending(Activity activity) {
+        SharedPreferences prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        String title = prefs.getString(KEY_TITLE, null);
+        if (title == null) return;
+        String detail = prefs.getString(KEY_DETAIL, "");
+        prefs.edit().remove(KEY_TITLE).remove(KEY_DETAIL).apply();
+        activity.getWindow().getDecorView().post(() -> show(activity, title, detail));
+    }
+
+    // ---- Problems found while a game session is being prepared ----
+
+    private static final StringBuilder sessionProblems = new StringBuilder();
+
+    /** Something the game will miss (a DXVK, a driver, Box64...), shown once the session has started. */
+    public static void addSessionProblem(String problem) {
+        Log.e(TAG, problem);
+        synchronized (sessionProblems) {
+            if (sessionProblems.length() > 0) sessionProblems.append("\n\n");
+            sessionProblems.append(problem);
+        }
+    }
+
+    /** The problems gathered so far, emptied; "" when there were none. */
+    public static String takeSessionProblems() {
+        synchronized (sessionProblems) {
+            String text = sessionProblems.toString();
+            sessionProblems.setLength(0);
+            return text;
+        }
+    }
+
+    /** "IOException: No space left on device", never just "null". */
+    public static String describe(Throwable e) {
+        if (e == null) return "unknown error";
+        String message = e.getMessage();
+        String name = e.getClass().getSimpleName();
+        if (e.getCause() != null && e.getCause() != e && (message == null || message.isEmpty())) return describe(e.getCause());
+        return message == null || message.isEmpty() ? name : name + ": " + message;
+    }
+
+    private static String toHtml(String text) {
+        return TextUtils.htmlEncode(text == null ? "" : text).replace("\n", "<br>");
+    }
+}

@@ -142,7 +142,7 @@ public final class ContentDownloads {
             ContentsManager.OnInstallFinishedCallback finished = new ContentsManager.OnInstallFinishedCallback() {
                 @Override
                 public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
-                    error[0] = failureMessage(reason);
+                    error[0] = ContentsManager.describeFailure(reason, e);
                 }
 
                 @Override
@@ -153,7 +153,7 @@ public final class ContentDownloads {
             manager.extraContentFile(Uri.parse(archive.getAbsolutePath()), stagingDir, new ContentsManager.OnInstallFinishedCallback() {
                 @Override
                 public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
-                    error[0] = failureMessage(reason);
+                    error[0] = ContentsManager.describeFailure(reason, e);
                 }
 
                 @Override
@@ -174,19 +174,6 @@ public final class ContentDownloads {
         } finally {
             FileUtils.delete(workDir);
         }
-    }
-
-    private static String failureMessage(ContentsManager.InstallFailedReason reason) {
-        return switch (reason) {
-            case ERROR_BADTAR -> "Corrupted archive file";
-            case ERROR_NOSPACE -> "No space left on device";
-            case ERROR_NOPROFILE -> "Profile not found in package";
-            case ERROR_BADPROFILE -> "Profile cannot be recognized";
-            case ERROR_EXIST -> "Content already exists";
-            case ERROR_MISSINGFILES -> "Content is incomplete";
-            case ERROR_UNTRUSTPROFILE -> "Content cannot be trusted";
-            default -> "Unable to install content";
-        };
     }
 
     private static void finish(Task task, State state, String message) {

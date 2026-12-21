@@ -33,6 +33,16 @@ public class StreamUtils {
         return outStream.toByteArray();
     }
 
+    /** Like copy(), but the error (for example "No space left on device") reaches the caller. */
+    public static void copyOrThrow(InputStream inStream, OutputStream outStream) throws IOException {
+        byte[] buffer = new byte[BUFFER_SIZE];
+        int amountRead;
+        while ((amountRead = inStream.read(buffer)) != -1) {
+            outStream.write(buffer, 0, amountRead);
+        }
+        outStream.flush();
+    }
+
     public static boolean copy(InputStream inStream, OutputStream outStream) {
         try {
             byte[] buffer = new byte[BUFFER_SIZE];

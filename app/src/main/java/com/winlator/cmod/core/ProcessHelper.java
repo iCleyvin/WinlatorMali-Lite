@@ -111,8 +111,25 @@ public abstract class ProcessHelper {
         return exec(command, envp, workingDir, null);
     }
 
+    // Winlator Mali Lite: why the last exec() on this thread could not start its process.
+    private static final ThreadLocal<String> lastExecError = new ThreadLocal<>();
+
+    /** Why the last exec() on this thread returned -1 (the command and the system's error), or null. */
+    public static String getLastExecError() {
+        return lastExecError.get();
+    }
+
     public static int exec(String command, String[] envp, File workingDir, Callback<Integer> terminationCallback) {
+        return exec(command, envp, workingDir, terminationCallback, null);
+    }
+
+    /**
+     * Like exec(), and the process's last output lines are kept in {@code tail} even when no log is on, so a
+     * program that dies can be explained to the player. Without logs its output used to go to /dev/null.
+     */
+    public static int exec(String command, String[] envp, File workingDir, Callback<Integer> terminationCallback, OutputTail tail) {
         Log.d("ProcessHelper", "env: " + Arrays.toString(envp) + "\ncmd: " + command);
+        lastExecError.remove();
 
         // Store env vars for future use
         EnvironmentManager.setEnvVars(envp);
@@ -126,7 +143,11 @@ public abstract class ProcessHelper {
             ProcessBuilder pb = new ProcessBuilder(splitCommand);
             pb.directory(workingDir);
             pb.environment().putAll(EnvironmentManager.getEnvVars());
-            if (debugCallbacks.isEmpty()) {
+            boolean debugging = !debugCallbacks.isEmpty();
+            if (!debugging && tail != null) {
+                pb.redirectErrorStream(true);
+            }
+            else if (!debugging) {
                 File null_file = new File("/dev/null");
                 pb.redirectError(null_file);
                 pb.redirectOutput(null_file);
@@ -141,9 +162,12 @@ public abstract class ProcessHelper {
             pidField.setAccessible(false);
             Log.d("ProcessHelper", "Process started with pid: " + pid);
 
-            if (!debugCallbacks.isEmpty()) {
-                createDebugThread(process.getInputStream());
-                createDebugThread(process.getErrorStream());
+            if (debugging) {
+                createDebugThread(process.getInputStream(), tail);
+                createDebugThread(process.getErrorStream(), tail);
+            }
+            else if (tail != null) {
+                createTailThread(process.getInputStream(), tail);
             }
 
             if (terminationCallback != null) createWaitForThread(process, terminationCallback);
@@ -151,6 +175,7 @@ public abstract class ProcessHelper {
         }
         catch (Exception e) {
             Log.e("ProcessHelper", "Error executing command: " + command, e);
+            lastExecError.set(command + "\n" + ErrorReport.describe(e));
         }
         return pid;
     }
@@ -168,11 +193,28 @@ public abstract class ProcessHelper {
         }
     }
 
-    private static void createDebugThread(final InputStream inputStream) {
+    /** Keeps the last lines only; a blocked read costs nothing while the program prints nothing. */
+    private static void createTailThread(final InputStream inputStream, final OutputTail tail) {
+        Thread thread = new Thread(() -> {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream))) {
+                String line;
+                while ((line = reader.readLine()) != null) tail.add(line);
+            }
+            catch (IOException e) {
+                // The pipe closes when the program ends; nothing is lost that the tail needs.
+            }
+        }, "GuestOutputTail");
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MIN_PRIORITY);
+        thread.start();
+    }
+
+    private static void createDebugThread(final InputStream inputStream, final OutputTail tail) {
         Executors.newSingleThreadExecutor().execute(() -> {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream))) {
                 String line;
                 while ((line = reader.readLine()) != null) {
+                    if (tail != null) tail.add(line);
                     if (PRINT_DEBUG) System.out.println(line);
                     synchronized (debugCallbacks) {
                         if (!debugCallbacks.isEmpty()) {

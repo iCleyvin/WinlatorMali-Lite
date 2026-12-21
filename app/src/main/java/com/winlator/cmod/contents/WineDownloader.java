@@ -384,10 +384,8 @@ public class WineDownloader {
                     public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
                         FileUtils.delete(finalWcpFile);
                         if (finalSavedPatternFile != null) FileUtils.delete(finalSavedPatternFile);
-                        activity.runOnUiThread(() -> {
-                            llProgress.setVisibility(View.GONE);
-                            AppUtils.showToast(activity, "Installation failed: " + reason);
-                        });
+                        activity.runOnUiThread(() -> llProgress.setVisibility(View.GONE));
+                        com.winlator.cmod.core.ErrorReport.show(activity, "Installation failed", ContentsManager.describeFailure(reason, e));
                     }
 
                     @Override
@@ -397,10 +395,8 @@ public class WineDownloader {
                             public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
                                 FileUtils.delete(finalWcpFile);
                                 if (finalSavedPatternFile != null) FileUtils.delete(finalSavedPatternFile);
-                                activity.runOnUiThread(() -> {
-                                    llProgress.setVisibility(View.GONE);
-                                    AppUtils.showToast(activity, "Installation failed: " + reason);
-                                });
+                                activity.runOnUiThread(() -> llProgress.setVisibility(View.GONE));
+                                com.winlator.cmod.core.ErrorReport.show(activity, "Installation failed", ContentsManager.describeFailure(reason, e));
                             }
 
                             @Override

@@ -29,6 +29,21 @@ import java.io.OutputStream;
 public abstract class TarCompressorUtils {
     public enum Type {XZ, ZSTD}
 
+    // Winlator Mali Lite: why the last extract() on this thread returned false (which file, which error), so the
+    // caller can tell the player instead of only "failed".
+    private static final ThreadLocal<String> lastError = new ThreadLocal<>();
+
+    /** The reason the last extract or extractTar/extractZip call on this thread failed, or null. */
+    public static String getLastError() {
+        return lastError.get();
+    }
+
+    private static boolean fail(String reason) {
+        lastError.set(reason);
+        Log.e("TarCompressorUtils", reason);
+        return false;
+    }
+
     // Interface to define the exclusion filter
     public interface ExclusionFilter {
         boolean shouldInclude(File file);
@@ -114,11 +129,12 @@ public abstract class TarCompressorUtils {
     }
 
     public static boolean extract(Type type, Context context, String assetFile, File destination, OnExtractFileListener onExtractFileListener) {
+        lastError.remove();
         try {
             return extract(type, context.getAssets().open(assetFile), destination, onExtractFileListener);
         }
         catch (IOException e) {
-            return false;
+            return fail("The app has no built-in file " + assetFile + " (" + ErrorReport.describe(e) + ")");
         }
     }
 
@@ -127,7 +143,8 @@ public abstract class TarCompressorUtils {
     }
 
     public static boolean extract(Type type, Context context, Uri source, File destination, OnExtractFileListener onExtractFileListener) {
-        if (source == null) return false;
+        lastError.remove();
+        if (source == null) return fail("No file was chosen");
         try {
             if (source.toString().startsWith("/")) {
                 return extract(type, new FileInputStream(source.toString()), destination, onExtractFileListener);
@@ -135,8 +152,8 @@ public abstract class TarCompressorUtils {
                 return extract(type, context.getContentResolver().openInputStream(source), destination, onExtractFileListener);
             }
         }
-        catch (FileNotFoundException e) {
-            return false;
+        catch (FileNotFoundException | SecurityException e) {
+            return fail("Could not open " + source + ": " + ErrorReport.describe(e));
         }
     }
 
@@ -145,17 +162,19 @@ public abstract class TarCompressorUtils {
     }
 
     public static boolean extract(Type type, File source, File destination, OnExtractFileListener onExtractFileListener) {
-        if (source == null || !source.isFile()) return false;
+        lastError.remove();
+        if (source == null || !source.isFile()) return fail("File not found: " + source);
         try {
             return extract(type, new BufferedInputStream(new FileInputStream(source), StreamUtils.BUFFER_SIZE), destination, onExtractFileListener);
         }
         catch (FileNotFoundException e) {
-            return false;
+            return fail("Could not open " + source + ": " + ErrorReport.describe(e));
         }
     }
 
     private static boolean extract(Type type, InputStream source, File destination, OnExtractFileListener onExtractFileListener) {
-        if (source == null) return false;
+        if (source == null) return fail("Could not open the file to extract");
+        File current = null;
         try (InputStream inStream = getCompressorInputStream(type, source);
              ArchiveInputStream tar = new TarArchiveInputStream(inStream)) {
             TarArchiveEntry entry;
@@ -167,6 +186,7 @@ public abstract class TarCompressorUtils {
                     file = onExtractFileListener.onExtractFile(file, entry.getSize());
                     if (file == null) continue;
                 }
+                current = file;
 
                 if (entry.isDirectory()) {
                     if (!file.isDirectory()) file.mkdirs();
@@ -177,7 +197,7 @@ public abstract class TarCompressorUtils {
                     }
                     else {
                         try (BufferedOutputStream outStream = new BufferedOutputStream(new FileOutputStream(file), StreamUtils.BUFFER_SIZE)) {
-                            if (!StreamUtils.copy(tar, outStream)) return false;
+                            StreamUtils.copyOrThrow(tar, outStream);
                         }
                     }
                 }
@@ -186,9 +206,9 @@ public abstract class TarCompressorUtils {
             }
             return true;
         }
-        catch (IOException e) {
-            e.printStackTrace();
-            return false;
+        catch (IOException | RuntimeException e) {
+            return fail(current != null ? "Failed while writing " + current + ": " + ErrorReport.describe(e)
+                                        : "The archive could not be read (damaged or not a ." + (type == Type.XZ ? "tar.xz" : "tzst") + " file): " + ErrorReport.describe(e));
         }
     }
 
@@ -238,7 +258,8 @@ public abstract class TarCompressorUtils {
     }
 
     public static boolean extractTar(File source, File destination, OnExtractFileListener onExtractFileListener) {
-        if (source == null || !source.isFile()) return false;
+        lastError.remove();
+        if (source == null || !source.isFile()) return fail("File not found: " + source);
         try (InputStream inStream = new BufferedInputStream(new FileInputStream(source), StreamUtils.BUFFER_SIZE);
              TarArchiveInputStream tar = new TarArchiveInputStream(inStream)) {
             TarArchiveEntry entry;
@@ -277,7 +298,7 @@ public abstract class TarCompressorUtils {
                         FileUtils.symlink(entry.getLinkName(), file.getAbsolutePath());
                     } else {
                         try (BufferedOutputStream outStream = new BufferedOutputStream(new FileOutputStream(file), StreamUtils.BUFFER_SIZE)) {
-                            if (!StreamUtils.copy(tar, outStream)) return false;
+                            StreamUtils.copyOrThrow(tar, outStream);
                         }
                     }
                 }
@@ -285,14 +306,15 @@ public abstract class TarCompressorUtils {
                 FileUtils.chmod(file, 0771);
             }
             return true;
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             Log.e("RestoreOp", "Failed to extract tar file", e);
-            return false;
+            return fail("Could not extract " + source + ": " + ErrorReport.describe(e));
         }
     }
 
     public static boolean extractZip(File source, File destination) {
-        if (source == null || !source.isFile()) return false;
+        lastError.remove();
+        if (source == null || !source.isFile()) return fail("File not found: " + source);
         try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(new BufferedInputStream(new FileInputStream(source)))) {
             java.util.zip.ZipEntry entry;
             while ((entry = zis.getNextEntry()) != null) {
@@ -312,8 +334,8 @@ public abstract class TarCompressorUtils {
                 FileUtils.chmod(file, 0771);
             }
             return true;
-        } catch (IOException e) {
-            return false;
+        } catch (IOException | RuntimeException e) {
+            return fail("Could not extract " + source + ": " + ErrorReport.describe(e));
         }
     }
 

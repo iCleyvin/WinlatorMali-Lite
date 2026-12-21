@@ -58,15 +58,17 @@ public class ImageFs {
         return String.format(Locale.ENGLISH, "%.1f", (float)getVersion());
     }
 
-    public void createImgVersionFile(int version) {
+    /** False when the version file could not be written (the next start would install everything again). */
+    public boolean createImgVersionFile(int version) {
         getConfigDir().mkdirs();
         File file = getImgVersionFile();
         try {
             file.createNewFile();
-            FileUtils.writeString(file, String.valueOf(version));
+            return FileUtils.writeString(file, String.valueOf(version));
         }
         catch (IOException e) {
             e.printStackTrace();
+            return false;
         }
     }
 

@@ -93,7 +93,23 @@ public class ContentsManager {
 
     public interface OnInstallFinishedCallback {
         void onFailed(InstallFailedReason reason, Exception e);
+
         void onSucceed(ContentProfile profile);
+    }
+
+    /** Winlator Mali Lite: the failure in words, with the exact error when there is one. */
+    public static String describeFailure(InstallFailedReason reason, Exception e) {
+        String text = switch (reason) {
+            case ERROR_BADTAR -> "Corrupted archive file";
+            case ERROR_NOSPACE -> "No space left on device";
+            case ERROR_NOPROFILE -> "Profile not found in package (profile.json missing: this is not a Winlator content package)";
+            case ERROR_BADPROFILE -> "Profile cannot be recognized (profile.json is damaged or from another app)";
+            case ERROR_EXIST -> "Content already exists";
+            case ERROR_MISSINGFILES -> "Content is incomplete";
+            case ERROR_UNTRUSTPROFILE -> "Content cannot be trusted";
+            default -> "Unable to install content";
+        };
+        return e != null && e.getMessage() != null ? text + "\n" + e.getMessage() : text;
     }
 
     // Catalogs list some names twice from different release folders, and these are not always the same
@@ -452,10 +468,14 @@ public class ContentsManager {
         file.mkdirs();
 
         boolean ret = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, uri, file);
+        String zstdError = TarCompressorUtils.getLastError();
         if (!ret)
             ret = TarCompressorUtils.extract(TarCompressorUtils.Type.XZ, context, uri, file);
         if (!ret) {
-            callback.onFailed(InstallFailedReason.ERROR_BADTAR, null);
+            // A write error (full storage) is the real cause even when the XZ attempt then failed to read it.
+            String error = zstdError != null && zstdError.startsWith("Failed while writing") ? zstdError : TarCompressorUtils.getLastError();
+            boolean noSpace = error != null && error.contains("ENOSPC") || error != null && error.contains("No space left");
+            callback.onFailed(noSpace ? InstallFailedReason.ERROR_NOSPACE : InstallFailedReason.ERROR_BADTAR, new java.io.IOException(error));
             return;
         }
 
@@ -500,7 +520,8 @@ public class ContentsManager {
             profile.installedDirect = true;
             callback.onSucceed(profile);
         } else {
-            callback.onFailed(InstallFailedReason.ERROR_UNKNOWN, null);
+            callback.onFailed(InstallFailedReason.ERROR_UNKNOWN, new java.io.IOException("Could not copy " + srcDir + " to " + optDir
+                + " (free space: " + com.winlator.cmod.core.StringUtils.formatBytes(optDir.getUsableSpace()) + ")"));
         }
     }
 
@@ -597,17 +618,17 @@ public class ContentsManager {
     public void finishInstallContent(ContentProfile profile, File stagingDir, OnInstallFinishedCallback callback) {
         File installPath = getInstallDir(context, profile);
         if (installPath.exists()) {
-            callback.onFailed(InstallFailedReason.ERROR_EXIST, null);
+            callback.onFailed(InstallFailedReason.ERROR_EXIST, new java.io.IOException(installPath + " is already there. Remove that version in Contents first."));
             return;
         }
 
         if (!installPath.mkdirs()) {
-            callback.onFailed(InstallFailedReason.ERROR_UNKNOWN, null);
+            callback.onFailed(InstallFailedReason.ERROR_UNKNOWN, new java.io.IOException("Could not create the folder " + installPath));
             return;
         }
 
         if (!stagingDir.renameTo(installPath)) {
-            callback.onFailed(InstallFailedReason.ERROR_UNKNOWN, null);
+            callback.onFailed(InstallFailedReason.ERROR_UNKNOWN, new java.io.IOException("Could not move " + stagingDir + " to " + installPath));
             return;
         }
 

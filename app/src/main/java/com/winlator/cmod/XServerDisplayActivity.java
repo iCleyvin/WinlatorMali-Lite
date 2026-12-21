@@ -244,6 +244,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     );
     private RadialWheelManager radialWheelManager;
     private GuestProgramLauncherComponent guestProgramLauncherComponent;
+    // Winlator Mali Lite: to tell a session the player ended from one that ended on its own, and explain the latter.
+    private volatile boolean userRequestedExit = false;
+    private volatile boolean firstWindowShown = false;
     private EnvVars overrideEnvVars;
 
     private PowerManager.WakeLock wakeLock;
@@ -676,6 +679,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 startupHandler.postAtTime(() -> {
                     if (winStarted[0]) return;
                     winStarted[0] = true;
+                    firstWindowShown = true;
                     Log.d("XServerDisplayActivity", "startup screen closed");
                     if (xServerView != null) xServerView.setCursorVisible(true);
                     preloaderDialog.closeOnUiThread();
@@ -745,14 +749,19 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 simulateConfirmInputControlsDialog();
             }
             Executors.newSingleThreadExecutor().execute(() -> {
-                setupWineSystemFiles();
-                extractGraphicsDriverFiles();
-                changeWineAudioDriver();
-                applyWineModeEmulation();
                 try {
+                    setupWineSystemFiles();
+                    extractGraphicsDriverFiles();
+                    changeWineAudioDriver();
+                    applyWineModeEmulation();
                     setupXEnvironment();
-                } catch (PackageManager.NameNotFoundException e) {
-                    throw new RuntimeException(e);
+                } catch (Exception e) {
+                    // Used to end in a crash or a black screen: say what broke, then leave the session.
+                    Log.e("XServerDisplayActivity", "Could not prepare the session", e);
+                    StackTraceElement[] where = e.getStackTrace();
+                    String detail = com.winlator.cmod.core.ErrorReport.describe(e) + (where.length > 0 ? "\n(at " + where[0] + ")" : "");
+                    userRequestedExit = true;
+                    com.winlator.cmod.core.ErrorReport.show(this, getString(R.string.error_session_setup_failed), detail, this::exit);
                 }
             });
         };
@@ -950,6 +959,47 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         editor.apply();
     }
 
+    /**
+     * The guest program ended. When the player did not ask for it and it either never showed a window, could not
+     * start or was killed, the reason is kept for the next start of the app (the session ends by restarting it).
+     */
+    private void reportSessionEnd(int status) {
+        if (userRequestedExit) return;
+        String startError = guestProgramLauncherComponent != null ? guestProgramLauncherComponent.getStartError() : null;
+        String title, detail;
+        if (startError != null) {
+            title = getString(R.string.error_game_not_started);
+            detail = startError;
+        }
+        else if (!firstWindowShown || status < 0 || status > 128) {
+            title = getString(firstWindowShown ? R.string.error_game_killed : R.string.error_game_ended_before_window);
+            detail = getString(R.string.error_exit_status, describeExitStatus(status));
+        }
+        else return;
+        com.winlator.cmod.core.ErrorReport.saveForNextStart(this, title, detail + "\n\n" + lastOutput());
+    }
+
+    private String lastOutput() {
+        com.winlator.cmod.core.OutputTail tail = guestProgramLauncherComponent != null ? guestProgramLauncherComponent.getOutputTail() : null;
+        if (tail == null || tail.isEmpty()) return getString(R.string.error_no_output);
+        return getString(R.string.error_last_output) + "\n" + tail.text();
+    }
+
+    private static String describeExitStatus(int status) {
+        if (status <= 128) return String.valueOf(status);
+        int signal = status - 128;
+        String name;
+        switch (signal) {
+            case 4: name = "SIGILL, an instruction the CPU does not have"; break;
+            case 6: name = "SIGABRT, the program aborted"; break;
+            case 7: name = "SIGBUS, bad memory access"; break;
+            case 9: name = "SIGKILL, killed, often by Android for lack of memory"; break;
+            case 11: name = "SIGSEGV, crashed on a bad memory access"; break;
+            default: name = "signal " + signal;
+        }
+        return status + " (" + name + ")";
+    }
+
     private void exit() {
         preloaderDialog.showOnUiThread(R.string.shutdown);
         com.winlator.cmod.perf.PerformanceManager.onGameStop(this);
@@ -1091,6 +1141,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 break;
             case R.id.main_menu_exit:
                 drawerLayout.closeDrawers();
+                userRequestedExit = true;
                 exit();
                 break;
         }
@@ -1397,16 +1448,19 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         if (!dxwrapper.equals(container.getExtra("dxwrapper"))) {
-            extractDXWrapperFiles(dxwrapper);
-            container.putExtra("dxwrapper", dxwrapper);
-            containerDataChanged = true;
+            // Marked as applied only when it was: a failed one is tried again on the next start.
+            if (extractDXWrapperFiles(dxwrapper)) {
+                container.putExtra("dxwrapper", dxwrapper);
+                containerDataChanged = true;
+            }
         }
 
         String wincomponents = shortcut != null ? shortcut.getExtra("wincomponents", container.getWinComponents()) : container.getWinComponents();
         if (!wincomponents.equals(container.getExtra("wincomponents"))) {
-            extractWinComponentFiles();
-            container.putExtra("wincomponents", wincomponents);
-            containerDataChanged = true;
+            if (extractWinComponentFiles()) {
+                container.putExtra("wincomponents", wincomponents);
+                containerDataChanged = true;
+            }
         }
 
         String desktopTheme = container.getDesktopTheme();
@@ -1583,7 +1637,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         // Pass final envVars to the launcher
         guestProgramLauncherComponent.setEnvVars(envVars);
-        guestProgramLauncherComponent.setTerminationCallback((status) -> exit());
+        guestProgramLauncherComponent.setTerminationCallback((status) -> {
+            reportSessionEnd(status);
+            exit();
+        });
 
         // Add the launcher to our environment
         environment.addComponent(guestProgramLauncherComponent);
@@ -1613,6 +1670,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         if (wineRequestHandler != null) wineRequestHandler.start();
 
+        // What could not be prepared for this game (DXVK, driver, Box64...), said now rather than left to guess.
+        String problems = com.winlator.cmod.core.ErrorReport.takeSessionProblems();
+        if (!problems.isEmpty()) com.winlator.cmod.core.ErrorReport.show(this, getString(R.string.error_session_problems), problems);
+
         // Startup watchdog: the startup screen closes when a window draws; this only uncovers a session that never
         // draws. A first boot sets up the Wine prefix for half a minute or more, so it must not fire before that.
         handler.postDelayed(() -> {
@@ -1620,6 +1681,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 Log.d("XServerDisplayActivity", "startup screen closed by watchdog");
                 if (xServerView != null) xServerView.setCursorVisible(true);
                 preloaderDialog.closeOnUiThread();
+                // A black screen with no word on why was the worst case: say what is known.
+                boolean wineRunning = !ProcessHelper.listRunningWineProcesses().isEmpty();
+                String detail = getString(wineRunning ? R.string.error_no_window_wine_running : R.string.error_no_window_wine_gone)
+                    + "\n\n" + lastOutput();
+                com.winlator.cmod.core.ErrorReport.show(this, getString(R.string.error_no_window_title), detail);
             }
         }, 60000);
 
@@ -2367,9 +2433,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         File internalDriverFile = new File(getFilesDir(), driverFile);
         if (internalDriverFile.exists()) {
-            TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, internalDriverFile, rootDir, skipMacMetadata);
+            extracted(driverFile, TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, internalDriverFile, rootDir, skipMacMetadata));
         } else {
-            TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, driverFile, rootDir, skipMacMetadata);
+            extracted(driverFile, TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, driverFile, rootDir, skipMacMetadata));
         }
 
         File libDir = new File(rootDir, "usr/lib");
@@ -2378,9 +2444,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // built-in asset, and only on a container's first boot, so updating it there never took effect).
         File internalGladio = new File(getFilesDir(), "graphics_driver/gladio-" + DefaultVersion.GLADIO + ".tzst");
         if (internalGladio.exists()) {
-            TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, internalGladio, rootDir);
+            extracted("Gladio", TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, internalGladio, rootDir));
         } else if (firstTimeBoot || !gladioLib.exists()) {
-            TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/gladio-" + DefaultVersion.GLADIO + ".tzst", rootDir);
+            extracted("Gladio", TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/gladio-" + DefaultVersion.GLADIO + ".tzst", rootDir));
         }
         FileUtils.symlink("libGL.so.1.7.0", new File(libDir, "libGL.so.1").getAbsolutePath());
         FileUtils.symlink("libGL.so.1.7.0", new File(libDir, "libGL.so").getAbsolutePath());
@@ -2389,11 +2455,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         if (firstTimeBoot) {
             Log.d("XServerDisplayActivity", "First time container boot, re-extracting layers and extra libs");
-            TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "layers.tzst", rootDir);
+            extracted("Vulkan layers", TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "layers.tzst", rootDir));
 
             File internalExtraLibs = new File(getFilesDir(), "graphics_driver/extra_libs.tzst");
-            if (internalExtraLibs.exists()) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, internalExtraLibs, rootDir);
-            else TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/extra_libs.tzst", rootDir);
+            if (internalExtraLibs.exists()) extracted("extra_libs", TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, internalExtraLibs, rootDir));
+            else extracted("extra_libs", TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/extra_libs.tzst", rootDir));
         }
 
         // The leegao BCn layer, extracted on every launch: both builds install as the same layer (same .so and
@@ -2407,8 +2473,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // A copy updated from Manage Graphics Drivers (files/graphics_driver/<name>) replaces the built-in one.
         String bcnFile = bcnLegacy ? "graphics_driver/leegao_bcn_legacy.tzst" : "graphics_driver/leegao_bcn.tzst";
         File internalLeegaoBcn = new File(getFilesDir(), bcnFile);
-        if (internalLeegaoBcn.exists()) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, internalLeegaoBcn, rootDir, skipBcnVersionFile);
-        else TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, bcnFile, rootDir, skipBcnVersionFile);
+        if (internalLeegaoBcn.exists()) extracted(bcnFile, TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, internalLeegaoBcn, rootDir, skipBcnVersionFile));
+        else extracted(bcnFile, TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, bcnFile, rootDir, skipBcnVersionFile));
 
         if (adrenoToolsDriverId != "System") {
             AdrenotoolsManager adrenotoolsManager = new AdrenotoolsManager(this);
@@ -2539,7 +2605,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     private static final String TAG = "DXWrapperExtraction";
 
-    private void extractDXWrapperFiles(String dxwrapper) {
+    /** Adds a session problem when an archive could not be extracted. Returns ok. */
+    private boolean extracted(String what, boolean ok) {
+        if (!ok) com.winlator.cmod.core.ErrorReport.addSessionProblem(getString(R.string.error_component_not_extracted, what, TarCompressorUtils.getLastError()));
+        return ok;
+    }
+
+    /** False when a part could not be extracted (each failure is a session problem). */
+    private boolean extractDXWrapperFiles(String dxwrapper) {
+        boolean ok = true;
         final String[] dlls = {"d3d10.dll", "d3d10_1.dll", "d3d10core.dll", "d3d11.dll", "d3d12.dll", "d3d12core.dll", "d3d8.dll", "d3d9.dll", "dxgi.dll", "ddraw.dll", "d3dimm.dll"};
 
         File rootDir = imageFs.getRootDir();
@@ -2558,12 +2632,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 contentsManager.applyContent(dxvkProfile);
             } else {
                 Log.d(TAG, "Extracting fallback DXVK .tzst archive: " + dxvkWrapper);
-                if (!TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "dxwrapper/" + dxvkWrapper + ".tzst", windowsDir, onExtractFileListener))
-                    Log.e(TAG, "DXVK not found, neither installed nor built in: " + dxvkWrapper);
+                ok &= extracted(dxvkWrapper.toUpperCase(java.util.Locale.ROOT), TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "dxwrapper/" + dxvkWrapper + ".tzst", windowsDir, onExtractFileListener));
 
                 if (compareVersion(dxvkWrapper, "2.4") < 0) {
                     Log.d(TAG, "Extracting d8vk as part of DXVK version " + dxvkWrapper);
-                    TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "dxwrapper/d8vk-" + DefaultVersion.D8VK + ".tzst", windowsDir, onExtractFileListener);
+                    ok &= extracted("D8VK " + DefaultVersion.D8VK, TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "dxwrapper/d8vk-" + DefaultVersion.D8VK + ".tzst", windowsDir, onExtractFileListener));
                 }
             }
 
@@ -2578,13 +2651,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     contentsManager.applyContent(vkd3dProfile);
                 } else {
                     Log.d(TAG, "Extracting fallback VKD3D .tzst archive: " + vkd3dWrapper);
-                    if (!TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "dxwrapper/" + vkd3dWrapper + ".tzst", windowsDir, onExtractFileListener))
-                        Log.e(TAG, "VKD3D not found, neither installed nor built in: " + vkd3dWrapper);
+                    ok &= extracted(vkd3dWrapper.toUpperCase(java.util.Locale.ROOT), TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "dxwrapper/" + vkd3dWrapper + ".tzst", windowsDir, onExtractFileListener));
                 }
             }
 
             Log.d(TAG, "Extracting nglide wrapper");
-            TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "ddrawrapper/nglide.tzst", windowsDir, onExtractFileListener);
+            ok &= extracted("nGlide", TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "ddrawrapper/nglide.tzst", windowsDir, onExtractFileListener));
 
             if (ddrawrapper.contains("None")) {
                 Log.d(TAG, "No DDRaw wrapper has been selected, restoring original ddraw files");
@@ -2598,6 +2670,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 }
                 else {
                     Log.e(TAG, "D7VK not installed: " + ddrawrapper);
+                    com.winlator.cmod.core.ErrorReport.addSessionProblem(getString(R.string.error_d7vk_missing, ddrawrapper));
                     restoreOriginalDllFiles(new String[]{ "ddraw.dll", "d3dimm.dll" });
                 }
             }
@@ -2606,7 +2679,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     envVars.put("CNC_DDRAW_CONFIG_FILE", "C:\\windows\\syswow64\\ddraw.ini");
 
                 Log.d(TAG, "Extracting ddrawrapper " + ddrawrapper);
-                TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "ddrawrapper/" + ddrawrapper + ".tzst", windowsDir, onExtractFileListener);
+                ok &= extracted(ddrawrapper, TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "ddrawrapper/" + ddrawrapper + ".tzst", windowsDir, onExtractFileListener));
             }
 
             Log.d(TAG, "Finished extraction of DXVK wrapper files, version: " + dxwrapper);
@@ -2614,6 +2687,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             Log.d(TAG, "Restoring original DLL files for wined3d.");
             restoreOriginalDllFiles(dlls);
         }
+        return ok;
     }
 
     private static int compareVersion(String varA, String varB) {
@@ -2659,7 +2733,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
     }
     
-    private void extractWinComponentFiles() {
+    /** False when a component could not be extracted (each failure is a session problem). */
+    private boolean extractWinComponentFiles() {
+        boolean ok = true;
         Log.d("XServerDisplayActivity", "Extracting WinComponents");
         File rootDir = imageFs.getRootDir();
         File windowsDir = new File(rootDir, ImageFs.WINEPREFIX+"/drive_c/windows");
@@ -2677,8 +2753,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 String identifier = wincomponent[0];
                 boolean useNative = wincomponent[1].equals("1");
 
-                if (useNative) {
-                    TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "wincomponents/"+identifier+".tzst", windowsDir, onExtractFileListener);
+                if (useNative && !extracted(identifier, TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "wincomponents/"+identifier+".tzst", windowsDir, onExtractFileListener))) {
+                    // A component with no built-in archive (DirectInput) never will have one: said once, not retried
+                    // on every start. Any other failure (full storage, damaged file) is tried again next time.
+                    String error = TarCompressorUtils.getLastError();
+                    if (error == null || !error.startsWith("The app has no built-in file")) ok = false;
                 }
                 else {
                     JSONArray dlnames = wincomponentsJSONObject.getJSONArray(identifier);
@@ -2694,7 +2773,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             if (!dlls.isEmpty()) restoreOriginalDllFiles(dlls.toArray(new String[0]));
         }
-        catch (JSONException e) {}
+        catch (JSONException e) {
+            com.winlator.cmod.core.ErrorReport.addSessionProblem(getString(R.string.error_component_not_extracted, "Windows components", com.winlator.cmod.core.ErrorReport.describe(e)));
+            ok = false;
+        }
+        return ok;
     }
 
     private void restoreOriginalDllFiles(final String... dlls) {
@@ -2914,8 +2997,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     private void applyGeneralPatches(Container container) {
         File rootDir = imageFs.getRootDir();
-        TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "container_pattern_common.tzst", rootDir);
-        TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "pulseaudio.tzst", new File(getFilesDir(), "pulseaudio"));
+        extracted("container_pattern_common", TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "container_pattern_common.tzst", rootDir));
+        extracted("PulseAudio", TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "pulseaudio.tzst", new File(getFilesDir(), "pulseaudio")));
         WineUtils.applySystemTweaks(this, wineInfo);
         container.putExtra("graphicsDriver", null);
         container.putExtra("desktopTheme", null);

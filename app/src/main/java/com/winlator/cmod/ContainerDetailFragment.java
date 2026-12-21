@@ -663,20 +663,23 @@ public class ContainerDetailFragment extends Fragment {
 
 
                     manager.createContainerAsync(data, contentsManager, (container) -> {
-                        if (container != null) {
-                            this.container = container;
-                            container.putExtra("fullscreenMode", String.valueOf(fullscreenMode));
-                            container.putExtra("screenAlignment", String.valueOf(screenAlignment));
-                            rootTuningPanel.save(container);
-                            container.saveData();
-                            saveWineRegistryKeys(view);
-                        }
                         preloaderDialog.close();
+                        if (container == null) {
+                            // Stay on this screen so another Wine version can be picked.
+                            com.winlator.cmod.core.ErrorReport.show(getActivity(), getString(R.string.error_container_not_created), manager.getLastError());
+                            return;
+                        }
+                        this.container = container;
+                        container.putExtra("fullscreenMode", String.valueOf(fullscreenMode));
+                        container.putExtra("screenAlignment", String.valueOf(screenAlignment));
+                        rootTuningPanel.save(container);
+                        container.saveData();
+                        saveWineRegistryKeys(view);
                         getActivity().onBackPressed();
                     });
                 }
             } catch (JSONException e) {
-                e.printStackTrace();
+                com.winlator.cmod.core.ErrorReport.show(getActivity(), getString(R.string.error_container_not_saved), com.winlator.cmod.core.ErrorReport.describe(e));
             }
         });
         return view;

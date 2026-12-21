@@ -104,6 +104,14 @@ public class ContainerManager {
         FileUtils.symlink("./"+ImageFs.USER+"-"+container.id, file.getPath());
     }
 
+    // Winlator Mali Lite: why the last createContainer returned null, shown to the player by the caller.
+    private volatile String lastError;
+
+    /** Why the last container creation failed, or null. */
+    public String getLastError() {
+        return lastError;
+    }
+
     public void createContainerAsync(final JSONObject data, ContentsManager contentsManager, Callback<Container> callback) {
         final Handler handler = new Handler();
         Executors.newSingleThreadExecutor().execute(() -> {
@@ -129,6 +137,7 @@ public class ContainerManager {
     }
 
     private Container createContainer(JSONObject data, ContentsManager contentsManager) {
+        lastError = null;
         try {
             int id = getNextContainerId();
             data.put("id", id);
@@ -138,7 +147,10 @@ public class ContainerManager {
             }
 
             File containerDir = new File(homeDir, ImageFs.USER+"-"+id);
-            if (!containerDir.exists() && !containerDir.mkdirs()) return null;
+            if (!containerDir.exists() && !containerDir.mkdirs()) {
+                lastError = "Could not create the folder " + containerDir + " (is the phone's storage full?)";
+                return null;
+            }
 
             Container container = new Container(id, this);
             container.setRootDir(containerDir);
@@ -161,8 +173,9 @@ public class ContainerManager {
             container.saveData();
             loadContainers();
             return container;
-        } catch (JSONException e) {
-            e.printStackTrace();
+        } catch (Exception e) {
+            Log.e("ContainerManager", "Could not create the container", e);
+            lastError = com.winlator.cmod.core.ErrorReport.describe(e);
         }
         return null;
     }
@@ -424,17 +437,27 @@ public class ContainerManager {
     public boolean extractContainerPatternFile(Container container, String wineVersion, ContentsManager contentsManager, File containerDir, OnExtractFileListener onExtractFileListener) {
         WineInfo wineInfo = WineInfo.fromIdentifier(context, contentsManager, wineVersion);
         String containerPattern = wineVersion + "_container_pattern.tzst";
+        // Each place a prefix can come from, with why it failed, so a failure names the real cause (a damaged
+        // archive or a full disk, not only "missing").
+        StringBuilder tried = new StringBuilder();
         boolean result = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, containerPattern, containerDir, onExtractFileListener);
+        if (!result) tried.append("\n- ").append(TarCompressorUtils.getLastError());
 
         if (!result) {
             File containerPatternFile = new File(wineInfo.path + "/prefixPack.txz");
             result = TarCompressorUtils.extract(TarCompressorUtils.Type.XZ, containerPatternFile, containerDir);
+            if (!result) tried.append("\n- ").append(TarCompressorUtils.getLastError());
         }
         // The same layer's own pattern as WineDownloader stores it next to a downloaded build.
         for (String name : new String[]{"prefixPack.tzst", "container_pattern.tzst"}) {
             File own = new File(wineInfo.path, name);
-            if (!result && own.isFile()) result = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, own, containerDir, onExtractFileListener);
+            if (!result && own.isFile()) {
+                result = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, own, containerDir, onExtractFileListener);
+                if (!result) tried.append("\n- ").append(TarCompressorUtils.getLastError());
+            }
         }
+        if (!result) lastError = "No usable Wine prefix for " + wineVersion + ". Tried:" + tried
+                + "\nReinstall this Wine version from Contents, or pick another one.";
 
         if (result) {
             if (wineInfo.isArm64EC())

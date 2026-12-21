@@ -571,17 +571,9 @@ public class ContentsFragment extends Fragment {
                         @Override
                         public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
                             if (!isAdded() || getContext() == null || getActivity() == null) return;
-                            String msg = switch (reason) {
-                                case ERROR_BADTAR -> "Corrupted archive file";
-                                case ERROR_NOSPACE -> "No space left on device";
-                                case ERROR_NOPROFILE -> "Profile not found in package";
-                                case ERROR_BADPROFILE -> "Profile cannot be recognized";
-                                case ERROR_EXIST -> "Content already exists";
-                                case ERROR_MISSINGFILES -> "Content is incomplete";
-                                case ERROR_UNTRUSTPROFILE -> "Content cannot be trusted";
-                                default -> "Unable to install content";
-                            };
-                            requireActivity().runOnUiThread(() -> ContentDialog.alert(getContext(), "Installation failed: " + msg, preloaderDialog::closeOnUiThread));
+                            String msg = ContentsManager.describeFailure(reason, e);
+                            preloaderDialog.closeOnUiThread();
+                            com.winlator.cmod.core.ErrorReport.show(requireActivity(), "Installation failed", msg);
                         }
 
                         @Override
