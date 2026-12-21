@@ -1,112 +1,52 @@
 <p align="center">
-  <img src="logo.png" width="376" height="128" alt="Winlator Mali Logo" />
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="128" height="128" alt="Winlator Mali Lite icon" />
 </p>
 
-# Winlator Mali (Bionic Edition)
+# Winlator Mali Lite
 
-[![Release](https://img.shields.io/badge/Release-1.2.1%20Bionic-blue.svg)](https://github.com/GunaCharanTeja/WinlatorMali/releases)
-[![Android](https://img.shields.io/badge/Android-8.0%2B-orange.svg)](https://developer.android.com)
-[![Architecture](https://img.shields.io/badge/Arch-ARM64--v8a-purple.svg)](https://en.wikipedia.org/wiki/AArch64)
-[![Support](https://img.shields.io/badge/Support-DXML-ff5e5b.svg)](https://kofi-tracker.teja44951.workers.dev/goal)
+[Español](README.es.md)
 
-**Winlator Mali** runs Windows (x86 / x86_64) games on Android, built for Non Snapdragon Devices with (MediaTek Dimensity, Samsung Exynos, Google Tensor), and still works on Qualcomm Adreno.
+**A fork made to measure for budget phones** of [Winlator Mali](https://github.com/GunaCharanTeja/WinlatorMali) by GunaCharanTeja (Fcharan), which does all the hard work. Winlator Mali is built on [Winlator](https://github.com/brunodev85/winlator) by brunodev85 and Winlator Bionic by Pipetto Cripto. Thank you all.
 
-It is built on the Android Bionic runtime (from Pipetto Cripto's Winlator Bionic fork) for faster, cooler, battery-friendly gaming.
+Winlator Mali runs Windows games on Android phones with Mali GPUs (MediaTek, Exynos, Tensor) and also works with Adreno. This fork keeps all of that and fixes two problems we hit while playing with a controller.
 
-> **Status:** Winlator Mali is no longer being updated. **1.2.1 is the final release.** Development continues in **[Orion](https://github.com/GunaCharanTeja/Orion)**, a new app for MediaTek, Snapdragon and other phones, with Steam, GOG and Epic libraries and the **DXML** Direct3D layer built in. Get it from the [Orion releases](https://github.com/GunaCharanTeja/Orion/releases). DXML is described below.
+## What this fork changes
 
----
+- **Winlator no longer takes over USB devices.** Winlator Mali claimed USB controllers to make them vibrate, cutting them off from Android. A controller the phone already drove (an Xbox Series pad on a POCO X6 Pro) stopped reaching the game and the permission dialog kept coming back, and on a Tecno Pova 5 it picked a device that is not a controller and froze the whole phone asking for it. Now controllers reach the game through Android, as they do in every other app. Vibration through USB is the only thing given up.
+- **Holding a controller button no longer stalls the game.** A button the game had used was reported to Android as unhandled, so Android turned a held B into Back on every repeat, 20 times a second. On HyperOS each one froze the screen for 84 to 141 ms. Now the game keeps the button.
+- **Its own app and icon.** It installs as `dev.cleyvin.winlator`, next to the original Winlator Mali, and each app keeps its own containers.
 
-## ❤️ Support DXML
+## Install
 
-**DXML** is an independent, Mali-specialized Direct3D translation platform, built from scratch for Mali GPUs instead of relying on DXVK. It is built by one person, for free, and the project fund is how you can help it along.
+1. Download `WinlatorMali-Lite.apk` from the [latest release](https://github.com/iCleyvin/WinlatorMali-Lite/releases/latest) and install it. If Google Play Protect says the app was made for an older version of Android, tap **More details** and then **Install anyway**: Winlator targets that version on purpose, because it needs it to run Wine, and the original does the same.
+2. Open it. The first time it sets up its Windows system, which takes a few minutes.
+3. Create a container and add your game, as in Winlator Mali.
 
-**My promise:** DXML updates will keep coming, whether or not the goal is reached.
+Every update is signed with the same key, so it installs over the previous one and keeps your containers.
 
-[![Project fund](https://img.shields.io/endpoint?url=https://kofi-tracker.teja44951.workers.dev/donations/goal.json)](https://kofi-tracker.teja44951.workers.dev/goal)
-[![Supporters](https://img.shields.io/endpoint?url=https://kofi-tracker.teja44951.workers.dev/donations/supporters.json)](https://kofi-tracker.teja44951.workers.dev/goal)
+## Requirements
 
-* 📊 **Live fund page**: [kofi-tracker.teja44951.workers.dev/goal](https://kofi-tracker.teja44951.workers.dev/goal)
-* ☕ **Ko-fi**: [ko-fi.com/gunacharanteja](https://ko-fi.com/gunacharanteja)
-* 🇮🇳 **UPI (India)**: `gunacharanteja@slc`
-* 🪙 **Crypto (USDT)**: message me on [Telegram](https://t.me/+RDjo9_ORqXgwODc1) for the address and network. Please don't send anything before you've checked it with me.
+| | |
+|---|---|
+| Android | 8.0 or newer, 64-bit (arm64) |
+| GPU | Vulkan; made for Mali, also works on Adreno |
+| Space | About 2 GB for the app and its system, plus your games |
 
-Even a small amount helps. Sharing the project with other Mali users helps too. Thank you!
+## Tested phones
 
----
+| Phone | GPU | Game | Result |
+|---|---|---|---|
+| POCO X6 Pro 5G | Mali-G615 MC6 | Need for Speed: Most Wanted (2005), maximum detail, 1600×720 | 66 to 76 fps racing. Worst frame down from 141 ms to 58 to 66 ms with the button fix |
+| Tecno Pova 5 | Mali-G57 MC2 | Brothers: A Tale of Two Sons, original graphics, 854×480 | 31.8 fps while cool (the game's own limit), 25.6 to 26.1 once the phone slows down to cool |
 
-## Why Winlator Mali?
+These figures come from the same two fixes applied to Winlator Mali 1.2.1. Brothers also needed a few container settings to start.
 
-Mali GPUs don't natively support the BCn texture formats (BC1–BC7) that PC games rely on, which caused black textures and missing models. Winlator Mali fixes this and more:
+Tried it on another phone? [Open an issue](https://github.com/iCleyvin/WinlatorMali-Lite/issues/new) with the phone, the game and how it ran.
 
-* **BCn texture emulation** to ASTC / ETC2, with a persistent disk cache to remove repeat stutter
-* **Native EGL renderer** with FSR, SGSR, FXAA and other PostFX
-* **ZeroFG frame generation**, a Vulkan compute engine tuned for Mali
-* **Real Mali telemetry HUD** (GPU load, clocks, CPU, battery watts, frametimes)
-* **Touch controls, gyro, USB gamepads and rumble**, plus a live in-game controls editor
-* **Community Configs** with ratings, **SteamGridDB** artwork and a **Save Manager**
+## Build
 
----
+Like Winlator Mali: `./gradlew assembleStandardRelease` with Android SDK 35, NDK 29.0.14206865 and the `adrenotools` submodule (`git submodule update --init`). The build downloads `imagefs.tzst` from Winlator Mali's own releases.
 
-## Final Release: 1.2.1 Bionic
+## License
 
-Fixes and polish for 1.2. **Reinstall required.** Full notes: [RELEASE_NOTES_1.2.1.md](RELEASE_NOTES_1.2.1.md).
-
-Older versions (1.0, 1.1, 1.2) are listed on the [Releases page](https://github.com/GunaCharanTeja/WinlatorMali/releases).
-
----
-
-## Installation
-
-1. Download the latest APK from [GitHub Releases](https://github.com/GunaCharanTeja/WinlatorMali/releases).
-2. Install it and grant storage permissions.
-3. On first launch, wait while the root filesystem unpacks.
-4. Container setup:
-   * **Mali GPUs**: set Graphics Driver to **Wrapper**, and set BCn Emulation to ASTC or ETC2.
-   * **Adreno GPUs**: choose **Turnip (Adreno)** with DXVK.
-   * **Box64 / FEX preset**: start with *Intermediate* or *Compatibility*.
-5. Launch a container, or import tested shortcuts from the **Community Configs** tab.
-
----
-
-## Building from Source
-
-Requires JDK 17, Android SDK 34 (Build-Tools 35.0.0), NDK 29.0.14206865 and CMake 3.22.1+.
-
-```bash
-git clone https://github.com/GunaCharanTeja/WinlatorMali.git -b bionic-mali-1.2
-cd WinlatorMali
-./gradlew assembleRelease        # Windows: .\gradlew.bat assembleRelease
-```
-
-APKs are written to `app/build/outputs/apk/<flavor>/release/` (flavors: `standard`, `ludashi`, `antutu`).
-
----
-
-## Community
-
-💬 [Telegram Group](https://t.me/+RDjo9_ORqXgwODc1) for help, testing, configs and updates.
-
----
-
-## Credits
-
-* **Winlator Mali**: [GunaCharanTeja (Fcharan)](https://github.com/GunaCharanTeja)
-* **Winlator & Gladio**: [Bruno (brunodev85)](https://github.com/brunodev85)
-* **Bionic fork**: [Pipetto Cripto](https://github.com/Pipetto-crypto)
-* **BCn Vulkan layer**: [leegao](https://github.com/leegao)
-* **HUD & File Manager**: [stevenmxz](https://github.com/StevenMXZ)
-* **Controller fixes**: [vivsi1](https://github.com/Vivsi1)
-* **Theme system & CI**: [Noysz](https://github.com/Noysz)
-* **Community Configs idea**: [The412Banner](https://github.com/The412Banner)
-* **Reference implementations**: [longjunyu2](https://github.com/longjunyu2)
-* **ZeroFG**: [hy300leosquizz-ctrl](https://github.com/hy300leosquizz-ctrl/ZeroFG)
-* **Touch controls styling**: inspired by [Madeira](https://github.com/willfaust/madeira)
-
-## Licenses
-
-Wine/Proton (LGPL v2.1+), Box64 (MIT), FEX-Emu (MIT), Mesa (MIT/LGPL), DXVK (zlib/libpng), VKD3D (LGPL v2.1), libadrenotools (GPL v3), ZeroFG (Apache 2.0 / BSD 3-Clause), Inter Font (SIL OFL 1.1), AOSP (Apache 2.0).
-
----
-
-<p align="center">Building DXML for Mali users. <a href="https://kofi-tracker.teja44951.workers.dev/goal">Support the project fund ☕</a></p>
+MIT, like Winlator and Winlator Mali (see [LICENSE](LICENSE)). The bundled components keep their own licenses, which are listed in the app under About.

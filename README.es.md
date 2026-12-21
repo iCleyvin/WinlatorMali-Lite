@@ -1,0 +1,52 @@
+<p align="center">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="128" height="128" alt="Icono de Winlator Mali Lite" />
+</p>
+
+# Winlator Mali Lite
+
+[English](README.md)
+
+**Un fork a medida para dispositivos de gama baja** de [Winlator Mali](https://github.com/GunaCharanTeja/WinlatorMali), de GunaCharanTeja (Fcharan), que hace todo el trabajo duro. Winlator Mali parte de [Winlator](https://github.com/brunodev85/winlator), de brunodev85, y de Winlator Bionic, de Pipetto Cripto. Gracias a todos.
+
+Winlator Mali ejecuta juegos de Windows en móviles Android con GPU Mali (MediaTek, Exynos, Tensor) y también funciona con Adreno. Este fork lo conserva todo y arregla dos problemas que encontramos jugando con mando.
+
+## Qué cambia este fork
+
+- **Winlator ya no se queda con los dispositivos USB.** Winlator Mali se adueñaba de los mandos USB para hacerlos vibrar y se los quitaba a Android. Un mando que el móvil ya manejaba (uno de Xbox Series en un POCO X6 Pro) dejaba de llegar al juego y el aviso de permiso volvía una y otra vez, y en un Tecno Pova 5 tomó por mando algo que no lo era y congeló el teléfono entero al pedirlo. Ahora los mandos llegan al juego a través de Android, como en cualquier otra app. Lo único que se pierde es la vibración por USB.
+- **Mantener pulsado un botón del mando ya no congela el juego.** Un botón que el juego ya había usado se le devolvía a Android como no atendido, y Android convertía la B mantenida en «Atrás» en cada repetición, 20 veces por segundo. En HyperOS cada una congelaba la pantalla entre 84 y 141 ms. Ahora el botón se queda en el juego.
+- **App e icono propios.** Se instala como `dev.cleyvin.winlator`, al lado del Winlator Mali original, y cada app guarda sus propios contenedores.
+
+## Instalar
+
+1. Descarga `WinlatorMali-Lite.apk` de la [última versión](https://github.com/iCleyvin/WinlatorMali-Lite/releases/latest) e instálalo. Si Google Play Protect avisa de que la app se diseñó para una versión anterior de Android, toca **Más detalles** y luego **Instalar de todas formas**: Winlator apunta a esa versión a propósito, porque la necesita para ejecutar Wine, y el original hace lo mismo.
+2. Ábrelo. La primera vez prepara su sistema de Windows, que tarda unos minutos.
+3. Crea un contenedor y añade tu juego, igual que en Winlator Mali.
+
+Todas las versiones van firmadas con la misma clave, así que cada una se instala encima de la anterior y conserva tus contenedores.
+
+## Requisitos
+
+| | |
+|---|---|
+| Android | 8.0 o superior, de 64 bits (arm64) |
+| GPU | Vulkan; pensado para Mali, también funciona con Adreno |
+| Espacio | Unos 2 GB para la app y su sistema, más tus juegos |
+
+## Móviles probados
+
+| Móvil | GPU | Juego | Resultado |
+|---|---|---|---|
+| POCO X6 Pro 5G | Mali-G615 MC6 | Need for Speed: Most Wanted (2005), detalle máximo, 1600×720 | De 66 a 76 fps en carrera. La peor imagen bajó de 141 ms a entre 58 y 66 ms con el arreglo de los botones |
+| Tecno Pova 5 | Mali-G57 MC2 | Brothers: A Tale of Two Sons, gráficos originales, 854×480 | 31,8 fps en frío (el límite del propio juego) y de 25,6 a 26,1 cuando el móvil baja el ritmo para enfriarse |
+
+Estas cifras son de los mismos dos arreglos aplicados a Winlator Mali 1.2.1. Brothers necesitó además algunos ajustes del contenedor para arrancar.
+
+¿Lo has probado en otro móvil? [Abre un issue](https://github.com/iCleyvin/WinlatorMali-Lite/issues/new) con el móvil, el juego y cómo fue.
+
+## Compilar
+
+Igual que Winlator Mali: `./gradlew assembleStandardRelease` con el SDK 35 de Android, el NDK 29.0.14206865 y el submódulo `adrenotools` (`git submodule update --init`). La compilación descarga `imagefs.tzst` de las versiones publicadas de Winlator Mali.
+
+## Licencia
+
+MIT, como Winlator y Winlator Mali (ver [LICENSE](LICENSE)). Los componentes incluidos conservan sus propias licencias, que la app enumera en «Acerca de».
