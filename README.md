@@ -8,7 +8,7 @@
 
 **A fork made to measure for budget phones** of [Winlator Mali](https://github.com/GunaCharanTeja/WinlatorMali) by GunaCharanTeja (Fcharan), which does all the hard work. Winlator Mali is built on [Winlator](https://github.com/brunodev85/winlator) by brunodev85 and Winlator Bionic by Pipetto Cripto. Thank you all.
 
-Winlator Mali runs Windows games on Android phones with Mali GPUs (MediaTek, Exynos, Tensor) and also works with Adreno. This fork keeps all of that and fixes two problems we hit while playing with a controller.
+Winlator Mali runs Windows games on Android phones with Mali GPUs (MediaTek, Exynos, Tensor) and also works with Adreno. This fork keeps all of that, fixes two problems we hit while playing with a controller and adds a few things for slower phones: a DXVK tuned for Mali, an "FPS only" HUD and, on rooted phones, speed limits per game.
 
 ## What this fork changes
 
