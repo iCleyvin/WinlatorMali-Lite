@@ -43,10 +43,14 @@ public final class RootTuningPanel {
         gpuSpinner = view.findViewById(R.id.SRootGpuFloor);
         uclampSpinner = view.findViewById(R.id.SRootUclamp);
         TextView note = view.findViewById(R.id.TVRootNote);
+        if (policies.isEmpty()) {
+            note.setText(context.getString(R.string.root_tuning_note) + "\n\n" + context.getString(R.string.root_no_cpu_speeds));
+        }
         Activity activity = context instanceof Activity ? (Activity) context : null;
+        // The fragment always lives in an Activity; without one there is no screen to show the GPU rows on.
+        if (activity == null) return;
         new Thread(() -> {
             RootTuning.Extras extras = RootTuning.discoverExtras();
-            if (activity == null) return;
             activity.runOnUiThread(() -> showExtras(view, extras, note));
         }, "RootTuningPanel").start();
     }
@@ -97,8 +101,8 @@ public final class RootTuningPanel {
 
     private void showExtras(View view, RootTuning.Extras extras, TextView note) {
         Context context = view.getContext();
-        if (extras == null) {
-            note.setText(context.getString(R.string.root_tuning_note) + "\n\n" + context.getString(R.string.root_refused));
+        if (extras.error != null) {
+            note.setText(context.getString(R.string.root_tuning_note) + "\n\n" + context.getString(R.string.root_refused, extras.error));
             return;
         }
         if (extras.gpuKind != null) {
