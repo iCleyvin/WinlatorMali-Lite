@@ -17,7 +17,7 @@
         android:layout_gravity="center_vertical"
         android:scaleType="fitCenter"
         android:src="@mipmap/ic_launcher"
-        android:contentDescription="Winlator Mali" />
+        android:contentDescription="Winlator Mali Lite" />
 
     <LinearLayout
         android:layout_width="wrap_content"
@@ -29,7 +29,7 @@
             android:id="@+id/TVHeaderTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Winlator Mali"
+            android:text="Winlator Mali Lite"
             android:textStyle="bold"
             android:textSize="20sp"
             android:letterSpacing="0.01"
