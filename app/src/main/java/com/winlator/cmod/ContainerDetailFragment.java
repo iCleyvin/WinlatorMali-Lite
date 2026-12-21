@@ -83,6 +83,7 @@ import java.util.List;
 import java.util.Locale;
 
 public class ContainerDetailFragment extends Fragment {
+    private final com.winlator.cmod.perf.root.RootTuningPanel rootTuningPanel = new com.winlator.cmod.perf.root.RootTuningPanel();
 
     private static final String TAG = "FileUtils";
 
@@ -515,6 +516,7 @@ public class ContainerDetailFragment extends Fragment {
         cpuListViewWoW64.setCheckedCPUList(isEditMode() ? container.getCPUListWoW64(true) : Container.getFallbackCPUListWoW64());
 
         createWineConfigurationTab(view);
+        rootTuningPanel.bind(view, isEditMode() ? container : null);
         final EnvVarsView envVarsView = createEnvVarsTab(view);
         createWinComponentsTab(view, isEditMode() ? container.getWinComponents() : Container.DEFAULT_WINCOMPONENTS);
         createDrivesTab(view);
@@ -606,6 +608,7 @@ public class ContainerDetailFragment extends Fragment {
                     container.setFullscreenStretched(fullscreenStretched);
                     container.putExtra("fullscreenMode", String.valueOf(fullscreenMode));
                     container.putExtra("screenAlignment", String.valueOf(screenAlignment));
+                    rootTuningPanel.save(container);
                     container.saveData();
                     saveWineRegistryKeys(view);
                     getActivity().onBackPressed();
@@ -664,6 +667,7 @@ public class ContainerDetailFragment extends Fragment {
                             this.container = container;
                             container.putExtra("fullscreenMode", String.valueOf(fullscreenMode));
                             container.putExtra("screenAlignment", String.valueOf(screenAlignment));
+                            rootTuningPanel.save(container);
                             container.saveData();
                             saveWineRegistryKeys(view);
                         }

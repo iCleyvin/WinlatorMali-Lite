@@ -67,6 +67,9 @@ public class PerformanceManager {
             samsungDriver.startBoost();
         }
 
+        // 6. Per-container tuning that needs root (only on phones with su)
+        com.winlator.cmod.perf.root.RootTuning.apply(activity);
+
         Log.d(TAG, "Performance profile applied on game start (pid=" + guestRootPid + ")");
     }
 
@@ -96,10 +99,13 @@ public class PerformanceManager {
         if (prefs.getBoolean(PREF_SAMSUNG_PERF_BOOST, true) && samsungDriver != null && samsungDriver.isSupported()) {
             samsungDriver.startBoost();
         }
+
+        com.winlator.cmod.perf.root.RootTuning.apply(activity);
     }
 
     public static void onGamePause(Activity activity) {
         if (activity == null) return;
+        com.winlator.cmod.perf.root.RootTuning.restore(activity);
         GameModeSignal.exitGameplay(activity);
         setSustainedPerformance(activity, false);
         if (samsungDriver != null && samsungDriver.isSupported()) {
@@ -110,6 +116,7 @@ public class PerformanceManager {
     public static void onGameStop(Activity activity) {
         if (activity == null) return;
         isSessionActive = false;
+        com.winlator.cmod.perf.root.RootTuning.restore(activity);
         GameModeSignal.exitGameplay(activity);
         setSustainedPerformance(activity, false);
         PerfPriority.restore();

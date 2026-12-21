@@ -1595,6 +1595,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // Start all environment components (XServer, Audio, Wine, etc.)
         environment.startEnvironmentComponents();
 
+        com.winlator.cmod.perf.root.RootTuning.setProfile(container);
         com.winlator.cmod.perf.PerformanceManager.onGameStart(this, com.winlator.cmod.xenvironment.components.GuestProgramLauncherComponent.getPid(), preferences);
 
         // Start the WinHandler (writes events to the file)

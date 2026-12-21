@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/TVRootCpuCap"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:textSize="13sp"
+        android:layout_marginBottom="4dp" />
+
+    <Spinner
+        style="@style/ComboBox"
+        android:id="@+id/SRootCpuCap"
+        android:layout_width="match_parent"
+        android:layout_height="42dp"
+        android:spinnerMode="dropdown"
+        android:layout_marginBottom="12dp" />
+</LinearLayout>

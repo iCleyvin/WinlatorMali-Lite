@@ -718,4 +718,15 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="reset_hero_art">Reset loading screen art</string>
     <string name="search">Search</string>
     <string name="refresh">Refresh</string>
+    <!-- Winlator Mali Lite: per-container tuning that needs root -->
+    <string name="root_tuning">Root only</string>
+    <string name="root_tuning_note">These options need root and only apply while this container\'s game is in front. They are undone when you leave the game. Without root, use Settings &gt; Non-Root Performance Enhancements.</string>
+    <string name="root_cpu_cap">Top speed of cores %1$s (up to %2$s)</string>
+    <string name="root_no_limit">No limit</string>
+    <string name="root_gpu_floor">Lowest GPU speed while playing</string>
+    <string name="root_no_floor">No floor</string>
+    <string name="root_uclamp">Boost for the app in front (uclamp min)</string>
+    <string name="root_leave_as_is">Leave as it is</string>
+    <string name="root_checking">Asking for root to read the GPU levels…</string>
+    <string name="root_refused">Root was refused. Allow Winlator Mali Lite in your root manager to use the GPU options.</string>
 </resources>
