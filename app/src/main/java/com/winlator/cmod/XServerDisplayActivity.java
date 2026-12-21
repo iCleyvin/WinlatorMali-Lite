@@ -2514,9 +2514,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             }
         }
 
-        // Fallback to existing input handling
-        return (!winHandler.onKeyEvent(event) && xServer.keyboard.onKeyEvent(event)) ||
-                (!ExternalController.isGameController(event.getDevice()) && super.dispatchKeyEvent(event));
+        // A key the game took is consumed. Returning false here made Android turn a held controller
+        // button (B) into BACK on every repeat, with a system-wide stall each time.
+        if (winHandler != null && winHandler.onKeyEvent(event)) return true;
+        if (xServer != null && xServer.keyboard.onKeyEvent(event)) return true;
+        if (ExternalController.isGameController(event.getDevice())) return true;
+        return super.dispatchKeyEvent(event);
     }
 
     public InputControlsView getInputControlsView() {
