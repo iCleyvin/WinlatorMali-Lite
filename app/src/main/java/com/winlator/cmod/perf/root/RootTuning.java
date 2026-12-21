@@ -45,6 +45,7 @@ public final class RootTuning {
 
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
     private static volatile Profile current;
+    private static Process keeper;  // only touched on WORKER
 
     private RootTuning() {}
 
@@ -219,18 +220,27 @@ public final class RootTuning {
               .append("  [ -w \"$f\" ] && echo \"saved $f $(cat \"$f\")\"\n")
               .append("done\n");
         }
+        Map<String, String> targets = new LinkedHashMap<>();
         for (Map.Entry<String, Integer> e : profile.cpuCaps.entrySet()) {
-            sh.append("echo ").append(e.getValue()).append(" > ").append(CPUFREQ).append('/').append(e.getKey()).append("/scaling_max_freq\n");
+            targets.put(CPUFREQ + "/" + e.getKey() + "/scaling_max_freq", String.valueOf(e.getValue()));
         }
         if (profile.gpuFloorKhz > 0) {
             Extras extras = discoverExtras();
             if (extras != null && extras.gpuKind != null) {
                 int i = nearest(extras.gpuFreqs, profile.gpuFloorKhz);
-                if ("mtk".equals(extras.gpuKind)) sh.append("echo ").append(extras.gpuIndices[i]).append(" > ").append(extras.gpuPath).append('\n');
-                else sh.append("echo ").append((long) extras.gpuFreqs[i] * 1000).append(" > ").append(extras.gpuPath).append('\n');
+                targets.put(extras.gpuPath, "mtk".equals(extras.gpuKind) ? String.valueOf(extras.gpuIndices[i]) : String.valueOf((long) extras.gpuFreqs[i] * 1000));
             }
         }
-        if (profile.uclampMin >= 0) sh.append("echo ").append(profile.uclampMin).append(" > ").append(UCLAMP_MIN).append('\n');
+        if (profile.uclampMin >= 0) targets.put(UCLAMP_MIN, String.valueOf(profile.uclampMin));
+        StringBuilder keep = new StringBuilder("while :; do\n");
+        for (Map.Entry<String, String> t : targets.entrySet()) {
+            sh.append("echo ").append(t.getValue()).append(" > ").append(t.getKey()).append('\n');
+            // Vendor power services put their own limits back (MediaTek's on every activity start and touch boost),
+            // so the values are checked again every 2 s while the game is in front. Builtins only: no process per check.
+            keep.append("  read v < ").append(t.getKey()).append("; [ \"${v%%.*}\" = ").append(t.getValue())
+                .append(" ] || echo ").append(t.getValue()).append(" > ").append(t.getKey()).append('\n');
+        }
+        keep.append("  read -t 2 x; [ $? -gt 128 ] || exit 0\ndone");
         sh.append("true");
         String out = RootShell.run(sh.toString());
         if (out == null) {
@@ -251,10 +261,14 @@ public final class RootTuning {
                 Log.w(TAG, "Could not keep the original values: " + e.getMessage());
             }
         }
+        RootShell.stop(keeper);
+        keeper = targets.isEmpty() ? null : RootShell.start(keep.toString());
         Log.d(TAG, "Root tuning applied");
     }
 
     private static void restoreNow(File restore) {
+        RootShell.stop(keeper);
+        keeper = null;
         if (!restore.exists()) return;
         StringBuilder sh = new StringBuilder();
         try {

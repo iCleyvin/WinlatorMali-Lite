@@ -64,6 +64,33 @@ public final class RootShell {
         }
     }
 
+    /**
+     * Starts a script as root that keeps running. Its stdin stays open: the script can wait on it with
+     * "read -t" and ends when stop() closes it, or when the app dies and the pipe breaks.
+     */
+    public static Process start(String script) {
+        if (!hasSu()) return null;
+        try {
+            return new ProcessBuilder("su", "-c", script)
+                .redirectErrorStream(true)
+                .redirectOutput(new File("/dev/null"))
+                .start();
+        } catch (Exception e) {
+            Log.w(TAG, "su failed: " + e.getMessage());
+            return null;
+        }
+    }
+
+    public static void stop(Process process) {
+        if (process == null) return;
+        try {
+            process.getOutputStream().close();
+            if (!process.waitFor(3, TimeUnit.SECONDS)) process.destroy();
+        } catch (Exception e) {
+            process.destroy();
+        }
+    }
+
     private static String readAll(InputStream stream) throws java.io.IOException {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
         byte[] chunk = new byte[4096];
