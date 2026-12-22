@@ -42,6 +42,11 @@ public class WineRegistryEditor implements Closeable {
         }
     }
 
+    // Winlator Mali Lite: why this editor stopped (its working copy could not be made or written), or null. Once set,
+    // nothing more is edited and close() leaves the registry file as it was, instead of putting a cut-short copy
+    // (a full phone) in place of system.reg or user.reg.
+    private String error;
+
     public WineRegistryEditor(File file) {
         this.file = file;
         File parent = file.getParentFile();
@@ -51,10 +56,44 @@ public class WineRegistryEditor implements Closeable {
             try {
                 if (cloneFile.exists()) cloneFile.delete();
                 cloneFile.createNewFile();
-                FileUtils.writeString(cloneFile, "WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\...\n\n");
+                if (!FileUtils.writeString(cloneFile, "WINE REGISTRY Version 2\n;; All keys relative to \\\\User\\\\...\n\n"))
+                    fail("could not start a new registry file in " + parent);
             } catch (IOException e) {
+                fail(cloneFile, e);
             }
-        } else FileUtils.copy(file, cloneFile);
+        }
+        else {
+            String problem = FileUtils.copyOrWhy(file, cloneFile, null);
+            if (problem != null) fail("could not make its working copy: " + problem);
+        }
+    }
+
+    // Whether a caller has taken the error itself (commit), so close() does not tell it a second time.
+    private boolean errorTaken = false;
+    // Whether anything was to be changed. An editor only read (the settings screen reading a default for a container
+    // not made yet) has nothing to warn about: its getters give their fallback, as always.
+    private boolean changeAsked = false;
+    private boolean finished = false;
+
+    /** Why the edits were not made (the file was left as it was), or null. */
+    public String getError() {
+        return error;
+    }
+
+    /** Puts the edits in place now and returns why they could not be, or null; the caller tells the player. */
+    public String commit() {
+        finish();
+        errorTaken = true;
+        return error;
+    }
+
+    private void fail(File target, IOException e) {
+        fail(FileUtils.describeWriteFailure(target, e));
+    }
+
+    private void fail(String why) {
+        if (error == null) error = file.getName() + " was not changed: " + why;
+        android.util.Log.e("WineRegistryEditor", error);
     }
 
     private static String escape(String str) {
@@ -74,9 +113,21 @@ public class WineRegistryEditor implements Closeable {
 
     @Override
     public void close() {
-        if (modified && cloneFile.exists()) {
-            cloneFile.renameTo(file);
-        } else cloneFile.delete();
+        finish();
+        // Nobody has to ask: unless the caller took it with commit(), the screen in front shows it.
+        if (error != null && changeAsked && !errorTaken) {
+            errorTaken = true;
+            ErrorReport.report(null, "Wine registry not changed", error);
+        }
+    }
+
+    private void finish() {
+        if (finished) return;
+        finished = true;
+        if (error == null && modified && cloneFile.exists()) {
+            if (!cloneFile.renameTo(file)) fail("could not replace it with the edited copy");
+        }
+        if (error != null || !modified) cloneFile.delete();
     }
 
     private void resetLastParentKeyPositionIfNeed(String newKey) {
@@ -97,6 +148,7 @@ public class WineRegistryEditor implements Closeable {
     }
 
     private Location createKey(String key) {
+        if (error != null || finished) return null;
         lastParentKeyPosition = 0;
         Location location = getParentKeyLocation(key);
         boolean success = false;
@@ -128,11 +180,17 @@ public class WineRegistryEditor implements Closeable {
             while ((length = reader.read(buffer)) != -1) writer.write(buffer, 0, length);
             success = true;
         } catch (IOException e) {
+            // Also a write that failed when the file was closed (a full phone): the copy is not used.
+            success = false;
+            fail(tempFile, e);
         }
 
+        if (success && !tempFile.renameTo(cloneFile)) {
+            success = false;
+            fail("could not replace its working copy " + cloneFile.getName());
+        }
         if (success) {
             modified = true;
-            tempFile.renameTo(cloneFile);
             return new Location(offset, totalLength, totalLength);
         } else {
             tempFile.delete();
@@ -206,6 +264,8 @@ public class WineRegistryEditor implements Closeable {
     }
 
     private void setRawValue(String key, String name, String value) {
+        changeAsked = true;
+        if (error != null || finished) return;
         resetLastParentKeyPositionIfNeed(key);
 
         Location keyLocation = getKeyLocation(key);
@@ -243,15 +303,22 @@ public class WineRegistryEditor implements Closeable {
             while ((length = reader.read(buffer)) != -1) writer.write(buffer, 0, length);
             success = true;
         } catch (IOException e) {
+            // Also a write that failed when the file was closed (a full phone): the copy is not used.
+            success = false;
+            fail(tempFile, e);
         }
 
+        if (success && !tempFile.renameTo(cloneFile)) {
+            success = false;
+            fail("could not replace its working copy " + cloneFile.getName());
+        }
         if (success) {
             modified = true;
-            tempFile.renameTo(cloneFile);
         } else tempFile.delete();
     }
 
     public void removeValue(String key, String name) {
+        changeAsked = true;
         lastParentKeyPosition = 0;
         Location keyLocation = getKeyLocation(key);
         if (keyLocation == null) return;
@@ -266,6 +333,7 @@ public class WineRegistryEditor implements Closeable {
     }
 
     public boolean removeKey(String key, boolean removeTree) {
+        changeAsked = true;
         lastParentKeyPosition = 0;
         boolean removed = false;
         if (removeTree) {
@@ -281,6 +349,7 @@ public class WineRegistryEditor implements Closeable {
     }
 
     private boolean removeRegion(Location location) {
+        if (error != null || finished) return false;
         char[] buffer = new char[StreamUtils.BUFFER_SIZE];
         boolean success = false;
 
@@ -301,11 +370,17 @@ public class WineRegistryEditor implements Closeable {
             while ((length = reader.read(buffer)) != -1) writer.write(buffer, 0, length);
             success = true;
         } catch (IOException e) {
+            // Also a write that failed when the file was closed (a full phone): the copy is not used.
+            success = false;
+            fail(tempFile, e);
         }
 
+        if (success && !tempFile.renameTo(cloneFile)) {
+            success = false;
+            fail("could not replace its working copy " + cloneFile.getName());
+        }
         if (success) {
             modified = true;
-            tempFile.renameTo(cloneFile);
         } else tempFile.delete();
         return success;
     }

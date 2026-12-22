@@ -209,37 +209,92 @@ public abstract class FileUtils {
     // Links in the source are skipped; a link at a target is replaced, never written through. A folder copy goes on
     // past a file that fails and returns false at the end, so callers can tell (it used to report success).
     public static boolean copy(File srcFile, File dstFile, Callback<File> callback) {
-        if (isSymlink(srcFile)) return true;
+        return copyOrWhy(srcFile, dstFile, callback) == null;
+    }
+
+    /**
+     * As copy, but says what went wrong: the first file that could not be copied and why ("path: reason"), or null
+     * when everything was. A folder copy still goes on past a failed file, so as much as possible is copied.
+     */
+    public static String copyOrWhy(File srcFile, File dstFile, Callback<File> callback) {
+        String[] firstError = {null};
+        copyInto(srcFile, dstFile, callback, firstError);
+        return firstError[0];
+    }
+
+    private static void copyInto(File srcFile, File dstFile, Callback<File> callback, String[] firstError) {
+        if (isSymlink(srcFile)) return;
         if (srcFile.isDirectory()) {
             if (isSymlink(dstFile)) dstFile.delete();
-            if (!dstFile.isDirectory() && !dstFile.mkdirs()) return false;
+            if (!dstFile.isDirectory() && !dstFile.mkdirs()) {
+                noteError(firstError, dstFile + ": the folder could not be created");
+                return;
+            }
             if (callback != null) callback.call(dstFile);
 
-            boolean all = true;
             String[] filenames = srcFile.list();
-            if (filenames == null) return false;
-            for (String filename : filenames) {
-                if (!copy(new File(srcFile, filename), new File(dstFile, filename), callback)) {
-                    Log.e(TAG, "Failed to copy " + new File(srcFile, filename));
-                    all = false;
-                }
+            if (filenames == null) {
+                noteError(firstError, srcFile + ": its contents could not be read");
+                return;
             }
-            return all;
-        } else {
-            File parent = dstFile.getParentFile();
-            if (!srcFile.exists() || (parent != null && !parent.exists() && !parent.mkdirs())) return false;
-            if (isSymlink(dstFile)) dstFile.delete();
+            for (String filename : filenames) copyInto(new File(srcFile, filename), new File(dstFile, filename), callback, firstError);
+            return;
+        }
+        File parent = dstFile.getParentFile();
+        if (!srcFile.exists()) {
+            noteError(firstError, srcFile + ": not found");
+            return;
+        }
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            noteError(firstError, parent + ": the folder could not be created");
+            return;
+        }
+        if (isSymlink(dstFile)) dstFile.delete();
 
-            try (FileChannel inChannel = (new FileInputStream(srcFile)).getChannel();
-                 FileChannel outChannel = (new FileOutputStream(dstFile)).getChannel()) {
-                inChannel.transferTo(0, inChannel.size(), outChannel);
-
-                if (callback != null) callback.call(dstFile);
-                return dstFile.exists();
-            } catch (IOException e) {
-                Log.e(TAG, "Failed to copy file: " + srcFile.getAbsolutePath() + " to " + dstFile.getAbsolutePath(), e);
-                return false;
+        try (FileChannel inChannel = (new FileInputStream(srcFile)).getChannel();
+             FileChannel outChannel = (new FileOutputStream(dstFile)).getChannel()) {
+            long size = inChannel.size();
+            for (long done = 0; done < size; ) {
+                long n = inChannel.transferTo(done, size - done, outChannel);
+                if (n <= 0) throw new IOException("the copy stopped at " + done + " of " + size + " bytes");
+                done += n;
             }
+            if (callback != null) callback.call(dstFile);
+        } catch (IOException e) {
+            Log.e(TAG, "Failed to copy file: " + srcFile.getAbsolutePath() + " to " + dstFile.getAbsolutePath(), e);
+            noteError(firstError, describeWriteFailure(dstFile, e));
+        }
+    }
+
+    private static void noteError(String[] firstError, String error) {
+        Log.e(TAG, error);
+        if (firstError[0] == null) firstError[0] = error;
+    }
+
+    /**
+     * Deletes a file or folder (links are removed, never followed) and says what could not be deleted and why
+     * ("path: reason"), or null when everything went.
+     */
+    public static String deleteOrWhy(File target) {
+        if (target == null) return "nothing to delete";
+        java.nio.file.Path path = target.toPath();
+        if (!java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null;
+        if (!isSymlink(target) && target.isDirectory()) {
+            File[] children = target.listFiles();
+            if (children == null) return target + ": its contents could not be read";
+            for (File child : children) {
+                String problem = deleteOrWhy(child);
+                if (problem != null) return problem;
+            }
+        }
+        try {
+            java.nio.file.Files.delete(path);
+            return null;
+        } catch (java.nio.file.FileSystemException e) {
+            // Its message repeats the path: only the reason ("Operation not permitted") is added.
+            return target + ": " + (e.getReason() != null ? e.getReason() : e.getClass().getSimpleName());
+        } catch (IOException e) {
+            return target + ": " + ErrorReport.describe(e);
         }
     }
 
