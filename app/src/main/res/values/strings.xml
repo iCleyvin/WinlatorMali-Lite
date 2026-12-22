@@ -761,6 +761,7 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="error_game_not_started">The game could not be started</string>
     <string name="error_game_ended_before_window">The game closed before showing anything</string>
     <string name="error_game_killed">The game stopped unexpectedly</string>
+    <string name="error_game_crashed">The game crashed</string>
     <string name="error_exit_status">Wine ended with code %1$s.</string>
     <string name="error_last_output">Its last messages:</string>
     <string name="error_no_output">It printed no messages. For more detail, turn on Settings &gt; Logs &gt; Enable Wine debug and Enable Box64 logs, then start the game again.</string>

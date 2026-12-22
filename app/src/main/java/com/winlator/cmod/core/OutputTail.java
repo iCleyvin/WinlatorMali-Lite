@@ -8,6 +8,7 @@ public final class OutputTail {
     private String lastLine;
     private int repeats;
     private int openReaders;
+    private String crashLine;
 
     public OutputTail(int maxLines) {
         lines = new String[maxLines];
@@ -16,6 +17,8 @@ public final class OutputTail {
     public synchronized void add(String line) {
         if (line == null || line.trim().isEmpty()) return;
         if (line.length() > MAX_LINE) line = line.substring(0, MAX_LINE) + "…";
+        // Kept apart: winedbg's dump after it is longer than the tail, and would push it out.
+        if (crashLine == null && isCrashLine(line)) crashLine = line;
         if (count > 0 && line.equals(lastLine)) {
             // The same line again (Wine repeats some notices many times): one line with a count, not a screenful.
             repeats++;
@@ -27,6 +30,23 @@ public final class OutputTail {
         lines[next] = line;
         next = (next + 1) % lines.length;
         if (count < lines.length) count++;
+    }
+
+    /**
+     * Wine's own words for a program that crashed: its notices when it hands an unhandled exception or a missing
+     * function to the debugger (printed whatever WINEDEBUG says), and winedbg's summary. Nothing wider: "fixme:" and
+     * "err:" lines also say "Unhandled" about things that do not stop a game.
+     */
+    public static boolean isCrashLine(String line) {
+        return line.startsWith("wine: Unhandled ")
+            || line.startsWith("wine: Unimplemented function ")
+            || (line.startsWith("wine: Call from ") && line.contains("unimplemented function"))
+            || line.startsWith("Unhandled exception: ");
+    }
+
+    /** The first crash line the program printed, even if it has since left the tail; null if none. */
+    public synchronized String crashLine() {
+        return crashLine;
     }
 
     /** A reader of the program's output is about to start; it calls readerDone() when its stream ends. */

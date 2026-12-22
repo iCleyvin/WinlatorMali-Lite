@@ -962,24 +962,45 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     /**
      * The guest program ended. When the player did not ask for it and it either never showed a window, could not
-     * start or was killed, the reason is kept for the next start of the app (the session ends by restarting it).
+     * start, was killed or crashed after its window (Wine printed its crash lines), the reason is kept for the next
+     * start of the app (the session ends by restarting it).
      */
     private void reportSessionEnd(int status) {
         if (userRequestedExit) return;
         String startError = guestProgramLauncherComponent != null ? guestProgramLauncherComponent.getStartError() : null;
-        String title, detail;
-        if (startError != null) {
-            title = getString(R.string.error_game_not_started);
-            detail = startError;
-        }
-        else if (!firstWindowShown || status < 0 || status > 128) {
-            title = getString(firstWindowShown ? R.string.error_game_killed : R.string.error_game_ended_before_window);
-            detail = getString(R.string.error_exit_status, describeExitStatus(status));
-        }
-        else return;
-        // The program's last lines may still be on their way to the tail: let them in before saying what it printed.
         com.winlator.cmod.core.OutputTail tail = guestProgramLauncherComponent != null ? guestProgramLauncherComponent.getOutputTail() : null;
-        if (tail != null) tail.awaitReaders(2000);
+        // A game that crashes after its window ends the session with code 0 too: only Wine's crash lines tell it from
+        // a normal quit. They came well before the end, so a short wait for the last ones is enough to decide.
+        if (tail != null && tail.crashLine() == null && startError == null && firstWindowShown && status >= 0 && status <= 128)
+            tail.awaitReaders(300);
+        String crashLine = tail != null ? tail.crashLine() : null;
+        com.winlator.cmod.core.SessionEnd.Kind kind = com.winlator.cmod.core.SessionEnd.classify(
+            userRequestedExit, startError != null, firstWindowShown, status, crashLine != null);
+        if (kind == com.winlator.cmod.core.SessionEnd.Kind.NONE) return;
+        // The program's last lines may still be on their way to the tail: let them in before saying what it printed.
+        if (tail != null) {
+            tail.awaitReaders(2000);
+            crashLine = tail.crashLine();
+        }
+        String title, detail;
+        switch (kind) {
+            case NOT_STARTED:
+                title = getString(R.string.error_game_not_started);
+                detail = startError;
+                break;
+            case ENDED_BEFORE_WINDOW:
+            case KILLED:
+                title = getString(kind == com.winlator.cmod.core.SessionEnd.Kind.KILLED ? R.string.error_game_killed : R.string.error_game_ended_before_window);
+                detail = getString(R.string.error_exit_status, describeExitStatus(status));
+                if (crashLine != null) detail += "\n" + crashLine;
+                break;
+            case CRASHED:
+                title = getString(R.string.error_game_crashed);
+                detail = crashLine;
+                break;
+            default:
+                return;
+        }
         com.winlator.cmod.core.ErrorReport.saveForNextStart(this, title, detail + "\n\n" + lastOutput());
     }
 
