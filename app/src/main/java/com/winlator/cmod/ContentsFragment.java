@@ -59,8 +59,21 @@ public class ContentsFragment extends Fragment {
     private Spinner sSortBy;
     private ProgressBar pbLoading;
     private boolean isDarkMode;
+    // The download strip above the list: what is downloading now, else how the last one ended.
+    private View llDownloadStatus;
+    private TextView tvDownloadStatus;
+    private ProgressBar pbDownloadStatus;
+    private String resultText;
+    private String resultTitle;
+    private String resultDetail;
+    private long resultUntil;
+    private static final long RESULT_SHOWN_MS = 8000;
+    private static final long FAILURE_SHOWN_MS = 20000;
 
     private int currentSortOrder = 0;
+    private int catalogPosition = 1;
+    // The orientation the view was built for: landscape has its own one-row header (layout-land).
+    private int shownOrientation;
     private String currentCatalogUrl = ContentsManager.BANNERLATOR_PROFILES;
     private boolean isInstalledFilter = false;
 
@@ -87,20 +100,131 @@ public class ContentsFragment extends Fragment {
             if (recyclerView == null) return;
             if (recyclerView.getAdapter() instanceof ContentItemAdapter)
                 ((ContentItemAdapter) recyclerView.getAdapter()).refreshDownloadStates();
+            updateDownloadStatus();
             recyclerView.postDelayed(this, 300);
         }
     };
 
     private final ContentDownloads.Listener downloadListener = task -> {
         if (getContext() == null) return;
-        AppUtils.showToast(getContext(), task.message);
+        showResult(task);
         if (task.state == ContentDownloads.State.DONE) {
-            // The installed copy replaces the catalog entry in the list; keep the user's place in it.
+            // The catalog row now shows the build as installed; keep the user's place in the list.
             seenInstalledCount = ContentDownloads.installedCount;
             manager.syncContents();
             loadContentList(true);
         }
     };
+
+    // How a download ended, said once: in the strip, as a toast, and for a failure the exact error in a dialog.
+    private void showResult(ContentDownloads.Task task) {
+        if (task.resultShown || getContext() == null) return;
+        task.resultShown = true;
+        boolean done = task.state == ContentDownloads.State.DONE;
+        boolean cancelled = task.wasCancelled();
+        // A failure gets a dialog with the exact error below; the toast is for the rest.
+        if (done || cancelled || task.detail == null) AppUtils.showToast(getContext(), task.message);
+        resultTitle = task.message;
+        resultDetail = done || cancelled ? null : task.detail;
+        resultText = (done ? "✓ " : cancelled ? "" : "✗ ") + task.message
+            + (resultDetail != null ? ": " + firstLine(resultDetail) + " (tap for details)" : "");
+        resultUntil = android.os.SystemClock.uptimeMillis() + (resultDetail != null ? FAILURE_SHOWN_MS : RESULT_SHOWN_MS);
+        updateDownloadStatus();
+        if (resultDetail != null && getActivity() != null)
+            com.winlator.cmod.core.ErrorReport.show(getActivity(), task.message, resultDetail);
+    }
+
+    // A problem that is not a download (a catalog that did not load...), shown the same way.
+    private void showProblem(String title, String detail) {
+        resultTitle = title;
+        resultDetail = detail;
+        resultText = "✗ " + title + ": " + firstLine(detail) + " (tap for details)";
+        resultUntil = android.os.SystemClock.uptimeMillis() + FAILURE_SHOWN_MS;
+        updateDownloadStatus();
+    }
+
+    private static String firstLine(String text) {
+        int newline = text.indexOf('\n');
+        return newline > 0 ? text.substring(0, newline) : text;
+    }
+
+    private static String describeProgress(ContentDownloads.Task task) {
+        if (task.state == ContentDownloads.State.INSTALLING) return "Installing " + task.name + "...";
+        if (task.percent >= 0)
+            return String.format(java.util.Locale.US, "Downloading %s: %s / %s (%d%%) • %.1f MB/s", task.name,
+                Downloader.formatFileSize(task.currentBytes), Downloader.formatFileSize(task.totalBytes), task.percent, task.speedMBs);
+        if (task.currentBytes > 0)
+            return String.format(java.util.Locale.US, "Downloading %s: %s • %.1f MB/s", task.name, Downloader.formatFileSize(task.currentBytes), task.speedMBs);
+        return "Connecting to download " + task.name + "...";
+    }
+
+    private void updateDownloadStatus() {
+        if (llDownloadStatus == null || getContext() == null) return;
+        List<ContentDownloads.Task> active = ContentDownloads.getActiveTasks();
+        int accent = ThemeManager.getAccentColor(getContext());
+        if (!active.isEmpty()) {
+            StringBuilder text = new StringBuilder();
+            long current = 0, total = 0;
+            boolean known = true, installing = false;
+            for (ContentDownloads.Task task : active) {
+                if (text.length() > 0) text.append('\n');
+                text.append(describeProgress(task));
+                current += task.currentBytes;
+                total += task.totalBytes;
+                if (task.totalBytes <= 0) known = false;
+                if (task.state == ContentDownloads.State.INSTALLING) installing = true;
+            }
+            tvDownloadStatus.setText(text);
+            tvDownloadStatus.setTextColor(ThemeManager.getOnSurfaceTextColor(getContext()));
+            pbDownloadStatus.setVisibility(View.VISIBLE);
+            boolean indeterminate = installing || !known || total <= 0;
+            pbDownloadStatus.setIndeterminate(indeterminate);
+            if (!indeterminate) pbDownloadStatus.setProgress((int) (current * 100 / total));
+            styleStatus(accent, false);
+            llDownloadStatus.setVisibility(View.VISIBLE);
+            return;
+        }
+        if (resultText != null && android.os.SystemClock.uptimeMillis() < resultUntil) {
+            tvDownloadStatus.setText(resultText);
+            tvDownloadStatus.setTextColor(resultDetail != null ? 0xFFFF6B6B : ThemeManager.getOnSurfaceTextColor(getContext()));
+            pbDownloadStatus.setVisibility(View.GONE);
+            styleStatus(resultDetail != null ? 0xFFFF6B6B : accent, true);
+            llDownloadStatus.setVisibility(View.VISIBLE);
+            return;
+        }
+        llDownloadStatus.setVisibility(View.GONE);
+    }
+
+    private void styleStatus(int color, boolean result) {
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(getResources().getDisplayMetrics().density * 8);
+        bg.setColor((color & 0x00FFFFFF) | ((result ? 0x26 : 0x33) << 24));
+        llDownloadStatus.setBackground(bg);
+        pbDownloadStatus.setProgressTintList(android.content.res.ColorStateList.valueOf(color));
+        pbDownloadStatus.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(color));
+    }
+
+    // Tapping the strip: cancel a download under way, or see again why the last one failed.
+    private void onDownloadStatusClicked() {
+        if (getContext() == null) return;
+        List<ContentDownloads.Task> downloading = new ArrayList<>();
+        for (ContentDownloads.Task task : ContentDownloads.getActiveTasks())
+            if (task.state == ContentDownloads.State.DOWNLOADING) downloading.add(task);
+        if (downloading.size() == 1) {
+            ContentDownloads.Task task = downloading.get(0);
+            ContentDialog.confirm(getContext(), "Cancel downloading " + task.name + "?", () -> ContentDownloads.cancel(task.url));
+        } else if (downloading.size() > 1) {
+            String[] names = new String[downloading.size()];
+            for (int i = 0; i < names.length; i++) names[i] = "Cancel " + downloading.get(i).name;
+            new android.app.AlertDialog.Builder(getContext(), isDarkMode ? android.R.style.Theme_DeviceDefault_Dialog_Alert : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert)
+                .setTitle("Downloads")
+                .setItems(names, (dialog, which) -> ContentDownloads.cancel(downloading.get(which).url))
+                .setNegativeButton(R.string.cancel, null)
+                .show();
+        } else if (ContentDownloads.getActiveTasks().isEmpty() && resultDetail != null && getActivity() != null) {
+            com.winlator.cmod.core.ErrorReport.show(getActivity(), resultTitle, resultDetail);
+        }
+    }
 
     private int seenInstalledCount = ContentDownloads.installedCount;
 
@@ -108,6 +232,8 @@ public class ContentsFragment extends Fragment {
     public void onResume() {
         super.onResume();
         ContentDownloads.addListener(downloadListener);
+        // Downloads that ended while this screen was closed are reported now.
+        for (ContentDownloads.Task task : ContentDownloads.getUnshownResults()) showResult(task);
         if (seenInstalledCount != ContentDownloads.installedCount) {
             seenInstalledCount = ContentDownloads.installedCount;
             manager.syncContents();
@@ -121,6 +247,15 @@ public class ContentsFragment extends Fragment {
         ContentDownloads.removeListener(downloadListener);
         if (recyclerView != null) recyclerView.removeCallbacks(progressUpdater);
         super.onPause();
+    }
+
+    // The activity handles rotation itself, so the view is rebuilt here to get the header for the new orientation.
+    @Override
+    public void onConfigurationChanged(@NonNull android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (newConfig.orientation == shownOrientation || !isAdded() || isStateSaved()) return;
+        getParentFragmentManager().beginTransaction().detach(this).commitNow();
+        getParentFragmentManager().beginTransaction().attach(this).commitNow();
     }
 
     @Override
@@ -150,10 +285,16 @@ public class ContentsFragment extends Fragment {
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
         ViewGroup layout = (ViewGroup) inflater.inflate(R.layout.contents_fragment, container, false);
+        shownOrientation = getResources().getConfiguration().orientation;
         pbLoading = layout.findViewById(R.id.PBLoading);
+        llDownloadStatus = layout.findViewById(R.id.LLDownloadStatus);
+        tvDownloadStatus = layout.findViewById(R.id.TVDownloadStatus);
+        pbDownloadStatus = layout.findViewById(R.id.PBDownloadStatus);
+        llDownloadStatus.setOnClickListener(v -> onDownloadStatusClicked());
 
         sContentType = layout.findViewById(R.id.SContentType);
         updateContentTypeSpinner(sContentType);
+        sContentType.setSelection(currentContentType.ordinal(), false);
         sContentType.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -206,12 +347,14 @@ public class ContentsFragment extends Fragment {
             sCatalogSource.setAdapter(catalogAdapter);
             sCatalogSource.setPopupBackgroundResource(isDarkMode ? R.drawable.content_dialog_background_dark : R.drawable.content_dialog_background);
             
-            // Default to Bannerlator Cloud (position 1)
-            sCatalogSource.setSelection(1, false);
+            // Bannerlator by default; the same catalog again when the view is rebuilt (rotation).
+            sCatalogSource.setSelection(catalogPosition, false);
 
             sCatalogSource.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                 @Override
                 public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                    boolean rebuilt = position == catalogPosition;
+                    catalogPosition = position;
                     if (position == 0) {
                         isInstalledFilter = true;
                         loadContentList();
@@ -229,7 +372,9 @@ public class ContentsFragment extends Fragment {
                         fetchCatalog();
                     } else if (position == 4) {
                         isInstalledFilter = false;
-                        promptCustomCatalogUrl();
+                        // Rebuilt after a rotation: the custom address is already chosen.
+                        if (rebuilt && !ContentsManager.BANNERLATOR_PROFILES.equals(currentCatalogUrl)) fetchCatalog();
+                        else promptCustomCatalogUrl();
                     }
                 }
 
@@ -269,7 +414,13 @@ public class ContentsFragment extends Fragment {
                 public View getView(int position, @Nullable View convertView, @NonNull ViewGroup parent) {
                     View v = super.getView(position, convertView, parent);
                     if (v instanceof TextView) {
-                        ((TextView) v).setTextColor(ThemeManager.getOnSurfaceTextColor(getContext()));
+                        TextView tv = (TextView) v;
+                        tv.setTextColor(ThemeManager.getOnSurfaceTextColor(getContext()));
+                        // "Sort Order" is written above it: the closed picker shows only the order, which fits.
+                        String full = getItem(position);
+                        tv.setText(full != null ? full.replaceFirst("^Sort: ", "") : "");
+                        tv.setSingleLine(true);
+                        tv.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     }
                     return v;
                 }
@@ -285,6 +436,7 @@ public class ContentsFragment extends Fragment {
                 }
             };
             sSortBy.setAdapter(sortAdapter);
+            sSortBy.setSelection(currentSortOrder, false);
             sSortBy.setPopupBackgroundResource(isDarkMode ? R.drawable.content_dialog_background_dark : R.drawable.content_dialog_background);
             sSortBy.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
                 @Override
@@ -325,13 +477,22 @@ public class ContentsFragment extends Fragment {
 
     private void fetchCatalog() {
         if (currentCatalogUrl == null || currentCatalogUrl.isEmpty()) return;
+        final String url = currentCatalogUrl;
         new Thread(() -> {
-            String json = Downloader.downloadString(currentCatalogUrl);
+            String json = Downloader.downloadString(url);
+            String fetchError = json == null || json.isEmpty() ? Downloader.getLastError() : null;
             if (isAdded() && getActivity() != null) {
                 getActivity().runOnUiThread(() -> {
+                    // Another catalog was picked meanwhile: its own fetch fills the list.
+                    if (!url.equals(currentCatalogUrl) || isInstalledFilter) return;
+                    String problem = fetchError;
                     if (json != null && !json.isEmpty()) {
-                        manager.setRemoteProfiles(json);
+                        problem = manager.setRemoteProfiles(json);
+                    } else {
+                        manager.setRemoteProfiles(null);
+                        if (problem == null) problem = "The catalog came back empty.";
                     }
+                    if (problem != null) showProblem("Catalog not loaded", problem + "\n" + url + "\nOnly what is installed is listed.");
                     loadContentList();
                 });
             }
@@ -611,9 +772,8 @@ public class ContentsFragment extends Fragment {
                 });
             } catch (Exception e) {
                 preloaderDialog.closeOnUiThread();
-                if (getContext() != null) {
-                    AppUtils.showToast(getContext(), R.string.unable_to_import_profile);
-                }
+                if (getActivity() != null)
+                    com.winlator.cmod.core.ErrorReport.show(getActivity(), getString(R.string.unable_to_import_profile), com.winlator.cmod.core.ErrorReport.describe(e));
             }
         }
     }
@@ -662,6 +822,7 @@ public class ContentsFragment extends Fragment {
             private final View llDownloadProgress;
             private final ProgressBar horizontalProgressBar;
             private final TextView tvProgressDetails;
+            private final TextView tvInstalled;
             private ContentProfile profile;
 
             public ViewHolder(@NonNull View view) {
@@ -676,6 +837,7 @@ public class ContentsFragment extends Fragment {
                 llDownloadProgress = view.findViewById(R.id.LLDownloadProgress);
                 horizontalProgressBar = view.findViewById(R.id.HorizontalProgressBar);
                 tvProgressDetails = view.findViewById(R.id.TVProgressDetails);
+                tvInstalled = view.findViewById(R.id.TVInstalled);
             }
         }
 
@@ -720,6 +882,11 @@ public class ContentsFragment extends Fragment {
                 holder.ibMenu.setImageTintList(android.content.res.ColorStateList.valueOf(accent));
                 holder.ibDownload.setImageTintList(android.content.res.ColorStateList.valueOf(accent));
                 holder.horizontalProgressBar.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+                android.graphics.drawable.GradientDrawable installedBg = new android.graphics.drawable.GradientDrawable();
+                installedBg.setCornerRadius(getResources().getDisplayMetrics().density * 6);
+                installedBg.setColor((accent & 0x00FFFFFF) | (0x40 << 24));
+                holder.tvInstalled.setBackground(installedBg);
+                holder.tvInstalled.setTextColor(androidx.core.graphics.ColorUtils.blendARGB(accent, ThemeManager.getOnSurfaceTextColor(getContext()), 0.5f));
             }
 
             String title = (profile.verName != null && !profile.verName.isEmpty()) ? profile.verName : "Component";
@@ -784,27 +951,32 @@ public class ContentsFragment extends Fragment {
                     }
                 }
 
-                if (profile.remoteUrl != null) {
+                // A catalog row that is installed can be removed too: what goes is its installed copy.
+                final ContentProfile installedCopy = profile.installedAs != null ? profile.installedAs : (profile.remoteUrl == null ? profile : null);
+                if (installedCopy == null) {
                     selectionMenu.getMenu().findItem(R.id.remove_content).setVisible(false);
                 }
                 selectionMenu.setOnMenuItemClickListener(item -> {
                     int itemId = item.getItemId();
                     if (itemId == R.id.content_info) {
                         new ContentInfoDialog(getContext(), profile).show();
-                    } else if (itemId == R.id.remove_content) {
+                    } else if (itemId == R.id.remove_content && installedCopy != null) {
                         // Strict container in-use validation!
-                        String containerInUse = ContentsManager.getContainerUsingWine(getContext(), profile);
+                        String containerInUse = ContentsManager.getContainerUsingWine(getContext(), installedCopy);
                         if (containerInUse != null) {
-                            ContentDialog.alert(getContext(), "Cannot remove '" + profile.verName + "' because Container '" + containerInUse + "' is currently using this Wine version.\n\nPlease switch the container to another Wine version first.", null);
+                            ContentDialog.alert(getContext(), "Cannot remove '" + installedCopy.verName + "' because Container '" + containerInUse + "' is currently using this Wine version.\n\nPlease switch the container to another Wine version first.", null);
                             return true;
                         }
 
                         ContentDialog.confirm(getContext(), R.string.do_you_want_to_remove_this_content, () -> {
-                            manager.removeContent(profile);
-                            if (getContext() != null) {
+                            File notRemoved = manager.removeContent(installedCopy);
+                            if (notRemoved != null && getActivity() != null) {
+                                com.winlator.cmod.core.ErrorReport.show(getActivity(), "Not fully removed",
+                                    "Could not delete everything in " + notRemoved + ": a file there is in use or cannot be removed.");
+                            } else if (getContext() != null) {
                                 AppUtils.showToast(getContext(), "Removed " + profile.verName);
                             }
-                            loadContentList();
+                            loadContentList(true);
                         });
                     }
                     return true;
@@ -818,8 +990,10 @@ public class ContentsFragment extends Fragment {
 
             holder.ibDownload.setOnClickListener(v -> {
                 if (getContext() == null) return;
-                ContentDownloads.start(getContext(), profile);
+                String refused = ContentDownloads.start(getContext(), profile);
+                if (refused != null) AppUtils.showToast(getContext(), refused);
                 bindDownloadState(holder);
+                updateDownloadStatus();
             });
 
             holder.llDownloadProgress.setOnClickListener(v -> {
@@ -832,13 +1006,17 @@ public class ContentsFragment extends Fragment {
         private void bindDownloadState(ViewHolder holder) {
             ContentProfile profile = holder.profile;
             ContentDownloads.Task task = profile != null ? ContentDownloads.get(profile.remoteUrl) : null;
+            // On the phone: a local entry, or a catalog entry with an installed copy. Those have no download button.
+            boolean installed = profile != null && (profile.remoteUrl == null || profile.installedAs != null);
             if (task == null || !task.isActive()) {
-                holder.ibDownload.setVisibility(profile != null && profile.remoteUrl != null ? View.VISIBLE : View.GONE);
+                holder.ibDownload.setVisibility(profile != null && profile.remoteUrl != null && !installed ? View.VISIBLE : View.GONE);
+                holder.tvInstalled.setVisibility(installed ? View.VISIBLE : View.GONE);
                 holder.llDownloadProgress.setVisibility(View.GONE);
                 return;
             }
 
             holder.ibDownload.setVisibility(View.GONE);
+            holder.tvInstalled.setVisibility(View.GONE);
             holder.llDownloadProgress.setVisibility(View.VISIBLE);
             if (task.state == ContentDownloads.State.INSTALLING) {
                 holder.horizontalProgressBar.setIndeterminate(true);

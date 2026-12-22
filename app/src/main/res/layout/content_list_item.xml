@@ -95,6 +95,22 @@
             android:src="@drawable/icon_download"
             android:contentDescription="Download Component" />
 
+        <!-- In place of the download button when this build is on the phone. -->
+        <TextView
+            android:id="@+id/TVInstalled"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingTop="3dp"
+            android:paddingBottom="3dp"
+            android:text="✓ Installed"
+            android:textSize="11.5sp"
+            android:fontFamily="sans-serif-medium"
+            android:visibility="gone" />
+
     </LinearLayout>
 
     <LinearLayout

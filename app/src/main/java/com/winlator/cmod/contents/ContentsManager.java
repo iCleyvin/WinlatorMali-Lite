@@ -100,8 +100,8 @@ public class ContentsManager {
     /** Winlator Mali Lite: the failure in words, with the exact error when there is one. */
     public static String describeFailure(InstallFailedReason reason, Exception e) {
         String text = switch (reason) {
-            case ERROR_BADTAR -> "Corrupted archive file";
-            case ERROR_NOSPACE -> "No space left on device";
+            case ERROR_BADTAR -> "Could not unpack it: the file is damaged (an interrupted download?) or is not a .wcp/.tzst/.tar.xz package";
+            case ERROR_NOSPACE -> "No space left on the phone while unpacking it. Free some space and try again";
             case ERROR_NOPROFILE -> "Profile not found in package (profile.json missing: this is not a Winlator content package)";
             case ERROR_BADPROFILE -> "Profile cannot be recognized (profile.json is damaged or from another app)";
             case ERROR_EXIST -> "Content already exists";
@@ -139,7 +139,9 @@ public class ContentsManager {
         return slash > 0 ? rest.substring(0, slash) : rest;
     }
 
-    public synchronized void setRemoteProfiles(String json) {
+    /** Reads a catalog (null clears it); returns why it could not be read, or null. */
+    public synchronized String setRemoteProfiles(String json) {
+        String problem = null;
         try {
             ArrayList<ContentProfile> newProfiles = new ArrayList<>();
 
@@ -164,6 +166,9 @@ public class ContentsManager {
                             }
                         }
                         remoteProfile.verName = verName;
+                        // Banner's catalog shows "Proton-10.0-4-arm64ec (v20)" and gives the package's own name apart.
+                        if (object.has("verName") && object.has("versionName"))
+                            remoteProfile.packageVerName = object.optString("versionName", null);
 
                         String typeStr = object.optString("type", "").trim();
                         ContentProfile.ContentType explicitType = ContentProfile.ContentType.getTypeByName(typeStr);
@@ -237,8 +242,11 @@ public class ContentsManager {
             remoteProfiles = newProfiles;
         } catch (Exception e) {
             Log.e("ContentsManager", "Failed to parse remote JSON", e);
+            remoteProfiles = new ArrayList<>();
+            problem = "The catalog is not a valid contents.json: " + e.getMessage();
         }
         syncContents();
+        return problem;
     }
 
     public static final java.util.Map<String, String> sizeCache = new java.util.concurrent.ConcurrentHashMap<>();
@@ -391,6 +399,7 @@ public class ContentsManager {
 
                     if (profile != null) {
                         if (profile.type == null) profile.type = type;
+                        profile.installDir = file;
                         if (profile.type == type) profiles.add(profile);
                     }
                 }
@@ -410,6 +419,7 @@ public class ContentsManager {
                             p.wineBinPath = f.getAbsolutePath() + "/bin";
                             p.wineLibPath = f.getAbsolutePath() + "/lib";
                             p.winePrefixPack = f.getAbsolutePath() + "/prefixPack.txz";
+                            p.installDir = f;
                             boolean exists = false;
                             for (ContentProfile cp : profiles) {
                                 if (cp.verName != null && cp.verName.equalsIgnoreCase(p.verName)) {
@@ -423,23 +433,40 @@ public class ContentsManager {
                 }
             }
 
-            // Add remote profiles
+            // Add remote profiles. A catalog entry that is already installed is shown once, as that entry, carrying
+            // its installed copy (marked installed, no download button); the installed copy is not listed apart.
             if (remoteProfiles != null) {
-                List<ContentProfile> snapshot = new ArrayList<>(remoteProfiles);
-                for (ContentProfile remote : snapshot) {
-                    if (remote != null && remote.type == type) {
-                        boolean exists = false;
-                        for (ContentProfile cp : profiles) {
-                            if (cp.verName != null && cp.verName.equalsIgnoreCase(remote.verName)) {
-                                exists = true;
-                                break;
-                            }
-                        }
-                        if (!exists) profiles.add(remote);
-                    }
+                List<ContentProfile> installed = new ArrayList<>(profiles);
+                List<ContentProfile> shownAsCatalogEntry = new ArrayList<>();
+                for (ContentProfile remote : new ArrayList<>(remoteProfiles)) {
+                    if (remote == null || remote.type != type) continue;
+                    remote.installedAs = findInstalledCopy(remote, installed);
+                    if (remote.installedAs != null) shownAsCatalogEntry.add(remote.installedAs);
+                    profiles.add(remote);
                 }
+                profiles.removeAll(shownAsCatalogEntry);
             }
         }
+    }
+
+    private static final String INSTALLED_FROM = "installed_from_url:";
+
+    // The installed copy of a catalog entry: the folder this app installed it into, else the same name and build.
+    private ContentProfile findInstalledCopy(ContentProfile remote, List<ContentProfile> installed) {
+        String recorded = preferences.getString(INSTALLED_FROM + remote.remoteUrl, null);
+        if (recorded != null) {
+            for (ContentProfile local : installed)
+                if (local.installDir != null && recorded.equals(local.installDir.getAbsolutePath())) return local;
+        }
+        for (ContentProfile local : installed)
+            if (ContentIdentity.isSame(local, remote)) return local;
+        return null;
+    }
+
+    /** Remembers which folder a catalog download was installed into, so its row shows it whatever the names say. */
+    public void rememberInstalledFrom(String url, File installDir) {
+        if (url == null || installDir == null) return;
+        preferences.edit().putString(INSTALLED_FROM + url, installDir.getAbsolutePath()).apply();
     }
 
     private ContentProfile createFallbackProfile(ContentProfile.ContentType type, File installDir) {
@@ -513,13 +540,20 @@ public class ContentsManager {
 
     private void finishInstallWineDirect(File srcDir, ContentProfile profile, OnInstallFinishedCallback callback) {
         File optDir = new File(context.getFilesDir(), "imagefs/opt/" + profile.verName);
-        if (!optDir.exists()) optDir.mkdirs();
+        if (optDir.exists()) {
+            // Copying into it would mix two builds' files.
+            callback.onFailed(InstallFailedReason.ERROR_EXIST, new java.io.IOException(optDir + " is already there. Remove that version in Contents first."));
+            return;
+        }
+        optDir.mkdirs();
 
         if (FileUtils.copy(srcDir, optDir)) {
             FileUtils.delete(srcDir);
             profile.installedDirect = true;
+            profile.installDir = optDir;
             callback.onSucceed(profile);
         } else {
+            FileUtils.delete(optDir);
             callback.onFailed(InstallFailedReason.ERROR_UNKNOWN, new java.io.IOException("Could not copy " + srcDir + " to " + optDir
                 + " (free space: " + com.winlator.cmod.core.StringUtils.formatBytes(optDir.getUsableSpace()) + ")"));
         }
@@ -628,10 +662,12 @@ public class ContentsManager {
         }
 
         if (!stagingDir.renameTo(installPath)) {
+            FileUtils.delete(installPath);
             callback.onFailed(InstallFailedReason.ERROR_UNKNOWN, new java.io.IOException("Could not move " + stagingDir + " to " + installPath));
             return;
         }
 
+        profile.installDir = installPath;
         callback.onSucceed(profile);
     }
 
@@ -834,6 +870,7 @@ public class ContentsManager {
 
                 if (profile != null) {
                     if (profile.type == null) profile.type = type;
+                    profile.installDir = file;
                     if (profile.type == type) {
                         profile.size = FileUtils.getDirectorySize(file);
                         profile.sizeFormatted = Downloader.formatFileSize(profile.size);
@@ -860,6 +897,7 @@ public class ContentsManager {
                             p.wineBinPath = f.getAbsolutePath() + "/bin";
                             p.wineLibPath = f.getAbsolutePath() + "/lib";
                             p.winePrefixPack = f.getAbsolutePath() + "/prefixPack.txz";
+                            p.installDir = f;
                             p.size = FileUtils.getDirectorySize(f);
                             p.sizeFormatted = Downloader.formatFileSize(p.size);
                             p.desc = "Installed Locally on Device (" + p.sizeFormatted + ")";
@@ -891,16 +929,21 @@ public class ContentsManager {
         return null;
     }
 
-    public void removeContent(ContentProfile profile) {
+    /** Removes an installed content; returns the folder that could not be deleted, or null when all went. */
+    public File removeContent(ContentProfile profile) {
+        File failed = null;
+        if (profile.installDir != null) {
+            // Only the folder it is in: a same-named runtime elsewhere (imagefs/opt) is another install.
+            if (profile.installDir.exists() && !FileUtils.delete(profile.installDir)) failed = profile.installDir;
+            syncContents();
+            return failed;
+        }
         File installPath = getInstallDir(context, profile);
-        if (installPath.exists()) {
-            FileUtils.delete(installPath);
-        }
+        if (installPath.exists() && !FileUtils.delete(installPath)) failed = installPath;
         File optPath = new File(context.getFilesDir(), "imagefs/opt/" + profile.verName);
-        if (optPath.exists()) {
-            FileUtils.delete(optPath);
-        }
+        if (optPath.exists() && !FileUtils.delete(optPath)) failed = optPath;
         syncContents();
+        return failed;
     }
 
     public List<ContentProfile.ContentFile> getUnTrustedContentFiles(ContentProfile profile) {

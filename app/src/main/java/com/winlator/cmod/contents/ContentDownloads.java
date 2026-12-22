@@ -36,6 +36,10 @@ public final class ContentDownloads {
         public volatile int percent = -1;
         public volatile float speedMBs;
         public volatile String message;
+        // Why it failed, exactly (network, HTTP status, storage, damaged archive...), for the error dialog.
+        public volatile String detail;
+        // The Contents screen has told the player how it ended.
+        public volatile boolean resultShown;
         volatile boolean cancelled;
 
         Task(String url, String name) {
@@ -45,6 +49,10 @@ public final class ContentDownloads {
 
         public boolean isActive() {
             return state == State.DOWNLOADING || state == State.INSTALLING;
+        }
+
+        public boolean wasCancelled() {
+            return cancelled;
         }
     }
 
@@ -68,6 +76,13 @@ public final class ContentDownloads {
         return url != null ? tasks.get(url) : null;
     }
 
+    /** Finished tasks whose result the Contents screen has not shown yet (it may have been closed meanwhile). */
+    public static synchronized List<Task> getUnshownResults() {
+        List<Task> finished = new ArrayList<>();
+        for (Task task : tasks.values()) if (!task.isActive() && !task.resultShown) finished.add(task);
+        return finished;
+    }
+
     public static synchronized List<Task> getActiveTasks() {
         List<Task> active = new ArrayList<>();
         for (Task task : tasks.values()) if (task.isActive()) active.add(task);
@@ -88,21 +103,23 @@ public final class ContentDownloads {
         listeners.remove(listener);
     }
 
-    /** Starts downloading and installing a catalog entry; returns false if it is already in progress. */
-    public static boolean start(Context context, ContentProfile profile) {
-        if (profile == null || profile.remoteUrl == null) return false;
+    /** Starts downloading and installing a catalog entry; returns null, or why it was not started. */
+    public static String start(Context context, ContentProfile profile) {
+        if (profile == null || profile.remoteUrl == null) return "This entry has no download address.";
+        if (profile.installedAs != null)
+            return profile.verName + " is already installed. Remove it first (menu ⋮ → Remove) to install it again.";
         final Context appContext = context.getApplicationContext();
         final Task task;
         synchronized (ContentDownloads.class) {
             Task existing = tasks.get(profile.remoteUrl);
-            if (existing != null && existing.isActive()) return false;
+            if (existing != null && existing.isActive()) return profile.verName + " is already being downloaded.";
             task = new Task(profile.remoteUrl, profile.verName != null ? profile.verName : "Component");
             tasks.put(profile.remoteUrl, task);
         }
 
         ContextCompat.startForegroundService(appContext, new Intent(appContext, ContentDownloadService.class));
         executor.execute(() -> run(appContext, task));
-        return true;
+        return null;
     }
 
     private static void run(Context context, Task task) {
@@ -127,18 +144,19 @@ public final class ContentDownloads {
                 }
             });
             if (task.cancelled) {
-                finish(task, State.FAILED, "Cancelled " + task.name);
+                finish(task, State.FAILED, "Cancelled " + task.name, null);
                 return;
             }
             if (!downloaded) {
-                finish(task, State.FAILED, "Download failed. Please check network connection.");
+                String why = Downloader.getLastError();
+                finish(task, State.FAILED, task.name + " not downloaded", why != null ? why : "The download failed for an unknown reason.");
                 return;
             }
 
             task.state = State.INSTALLING;
             ContentsManager manager = new ContentsManager(context);
             final String[] error = {null};
-            final boolean[] installed = {false};
+            final ContentProfile[] installed = {null};
             ContentsManager.OnInstallFinishedCallback finished = new ContentsManager.OnInstallFinishedCallback() {
                 @Override
                 public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
@@ -147,7 +165,7 @@ public final class ContentDownloads {
 
                 @Override
                 public void onSucceed(ContentProfile profile) {
-                    installed[0] = true;
+                    installed[0] = profile;
                 }
             };
             manager.extraContentFile(Uri.parse(archive.getAbsolutePath()), stagingDir, new ContentsManager.OnInstallFinishedCallback() {
@@ -159,25 +177,29 @@ public final class ContentDownloads {
                 @Override
                 public void onSucceed(ContentProfile profile) {
                     if (profile.installedDirect)
-                        installed[0] = true;
+                        installed[0] = profile;
                     else
                         manager.finishInstallContent(profile, stagingDir, finished);
                 }
             });
 
-            if (installed[0])
-                finish(task, State.DONE, "Installed " + task.name);
-            else
-                finish(task, State.FAILED, "Installation failed: " + (error[0] != null ? error[0] : "Unable to install content"));
+            if (installed[0] != null) {
+                // Its catalog row shows it as installed from now on, whatever name the package gave itself.
+                manager.rememberInstalledFrom(task.url, installed[0].installDir);
+                finish(task, State.DONE, "Installed " + task.name, null);
+            } else {
+                finish(task, State.FAILED, task.name + " not installed", error[0] != null ? error[0] : "Unable to install content");
+            }
         } catch (Exception e) {
-            finish(task, State.FAILED, "Installation failed: " + e.getMessage());
+            finish(task, State.FAILED, task.name + " not installed", com.winlator.cmod.core.ErrorReport.describe(e));
         } finally {
             FileUtils.delete(workDir);
         }
     }
 
-    private static void finish(Task task, State state, String message) {
+    private static void finish(Task task, State state, String message, String detail) {
         task.message = message;
+        task.detail = detail;
         task.state = state;
         if (state == State.DONE) installedCount++;
         mainHandler.post(() -> {

@@ -86,8 +86,9 @@ public class ContentDownloadService extends Service implements ContentDownloads.
     public void onTaskFinished(ContentDownloads.Task task) {
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_ab_gear_0011)
-            .setContentTitle(task.state == ContentDownloads.State.DONE ? "Content installed" : "Content not installed")
-            .setContentText(task.message)
+            .setContentTitle(task.message)
+            .setContentText(task.detail != null ? task.detail : task.message)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(task.detail != null ? task.detail : task.message))
             .setContentIntent(openAppIntent())
             .setAutoCancel(true)
             .build();

@@ -110,6 +110,41 @@
         android:indeterminate="true"
         android:visibility="gone" />
 
+    <!-- Downloads under way, and the result of the last one: always in view, whatever row it is and however
+         little of the list fits on screen. Tap to cancel a download or to see why it failed. -->
+    <LinearLayout
+        android:id="@+id/LLDownloadStatus"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:layout_marginBottom="4dp"
+        android:paddingStart="10dp"
+        android:paddingEnd="10dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="7dp"
+        android:orientation="vertical"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/TVDownloadStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textSize="12.5sp"
+            android:maxLines="3"
+            android:ellipsize="end" />
+
+        <ProgressBar
+            android:id="@+id/PBDownloadStatus"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="5dp"
+            android:layout_marginTop="5dp"
+            android:max="100"
+            android:progressDrawable="@drawable/custom_progress_bar" />
+    </LinearLayout>
+
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/RecyclerView"
         android:layout_width="match_parent"

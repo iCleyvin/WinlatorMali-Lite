@@ -247,10 +247,12 @@ public class WineDownloader {
                 String fetchUrl = activeCatalogUrl[0];
                 Executors.newSingleThreadExecutor().execute(() -> {
                     List<CloudWineOption> wineItems = fetchRemoteWineList(fetchUrl);
+                    String fetchProblem = fetchError.get();
                     activity.runOnUiThread(() -> {
                         pbLoading.setVisibility(View.GONE);
                         if (wineItems.isEmpty()) {
-                            tvEmptyList.setText("No Wine or Proton packages found in this source.");
+                            tvEmptyList.setText(fetchProblem != null ? "Could not load this source: " + fetchProblem
+                                : "No Wine or Proton packages found in this source.");
                             tvEmptyList.setVisibility(View.VISIBLE);
                             lvWineList.setVisibility(View.GONE);
                         } else {
@@ -335,7 +337,9 @@ public class WineDownloader {
             File wcpFile = null;
             File patternFile = null;
             try {
-                File cacheDir = activity.getCacheDir();
+                // In the app's files, not its cache: the Contents screen empties the cache when it closes.
+                File cacheDir = new File(activity.getFilesDir(), "content_downloads");
+                cacheDir.mkdirs();
                 String ext = urlStr.endsWith(".tzst") ? ".tzst" : (urlStr.endsWith(".tar.xz") ? ".tar.xz" : ".wcp");
                 wcpFile = new File(cacheDir, versionName + "_" + System.currentTimeMillis() + ext);
 
@@ -379,10 +383,12 @@ public class WineDownloader {
                 });
 
                 ContentsManager contentsManager = new ContentsManager(activity);
-                contentsManager.extraContentFile(Uri.fromFile(wcpFile), new ContentsManager.OnInstallFinishedCallback() {
+                File stagingDir = new File(cacheDir, versionName + "_" + System.nanoTime() + "_staging");
+                contentsManager.extraContentFile(Uri.fromFile(wcpFile), stagingDir, new ContentsManager.OnInstallFinishedCallback() {
                     @Override
                     public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
                         FileUtils.delete(finalWcpFile);
+                        FileUtils.delete(stagingDir);
                         if (finalSavedPatternFile != null) FileUtils.delete(finalSavedPatternFile);
                         activity.runOnUiThread(() -> llProgress.setVisibility(View.GONE));
                         com.winlator.cmod.core.ErrorReport.show(activity, "Installation failed", ContentsManager.describeFailure(reason, e));
@@ -390,10 +396,24 @@ public class WineDownloader {
 
                     @Override
                     public void onSucceed(ContentProfile profile) {
-                        contentsManager.finishInstallContent(profile, new ContentsManager.OnInstallFinishedCallback() {
+                        if (profile.installedDirect) {
+                            // A Wine tarball without a profile is installed while it is unpacked.
+                            FileUtils.delete(finalWcpFile);
+                            if (finalSavedPatternFile != null) FileUtils.delete(finalSavedPatternFile);
+                            contentsManager.syncContents();
+                            activity.runOnUiThread(() -> {
+                                llProgress.setVisibility(View.GONE);
+                                AppUtils.showToast(activity, title + " installed successfully!");
+                                if (onInstalledCallback != null) onInstalledCallback.run();
+                                if (dialog != null && dialog.isShowing()) dialog.dismiss();
+                            });
+                            return;
+                        }
+                        contentsManager.finishInstallContent(profile, stagingDir, new ContentsManager.OnInstallFinishedCallback() {
                             @Override
                             public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
                                 FileUtils.delete(finalWcpFile);
+                                FileUtils.delete(stagingDir);
                                 if (finalSavedPatternFile != null) FileUtils.delete(finalSavedPatternFile);
                                 activity.runOnUiThread(() -> llProgress.setVisibility(View.GONE));
                                 com.winlator.cmod.core.ErrorReport.show(activity, "Installation failed", ContentsManager.describeFailure(reason, e));
@@ -441,16 +461,18 @@ public class WineDownloader {
                 Log.e(TAG, "Download error", e);
                 if (wcpFile != null) FileUtils.delete(wcpFile);
                 if (patternFile != null) FileUtils.delete(patternFile);
-                activity.runOnUiThread(() -> {
-                    llProgress.setVisibility(View.GONE);
-                    AppUtils.showToast(activity, "Download failed: " + e.getMessage());
-                });
+                activity.runOnUiThread(() -> llProgress.setVisibility(View.GONE));
+                com.winlator.cmod.core.ErrorReport.show(activity, title + " not downloaded", describeDownloadError(e, urlStr));
             }
         });
     }
 
+    // Why the last fetchRemoteWineList on this thread found nothing (no network, HTTP status...), or null.
+    private static final ThreadLocal<String> fetchError = new ThreadLocal<>();
+
     private static List<CloudWineOption> fetchRemoteWineList(String repoUrl) {
         List<CloudWineOption> list = new ArrayList<>();
+        fetchError.remove();
         try {
             URL url = new URL(repoUrl);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -501,9 +523,12 @@ public class WineDownloader {
                         list.add(new CloudWineOption(cleanTitle, verName, remoteUrl, cleanDesc));
                     }
                 }
+            } else {
+                fetchError.set("The server answered HTTP " + conn.getResponseCode() + " (" + conn.getResponseMessage() + ")\n" + repoUrl);
             }
         } catch (Exception e) {
             Log.e(TAG, "Failed to fetch remote repository", e);
+            fetchError.set(describeDownloadError(e, repoUrl));
         }
 
         return list;
@@ -524,6 +549,16 @@ public class WineDownloader {
         void onProgress(int percent, long readBytes, long totalBytes);
     }
 
+    // The exact reason, in words: no network, a timeout, an HTTP status, a full phone...
+    private static String describeDownloadError(Exception e, String url) {
+        String host = Uri.parse(url).getHost();
+        if (e instanceof java.net.UnknownHostException) return "No network: could not find " + host + ". Check the Wi-Fi or mobile data.";
+        if (e instanceof java.net.SocketTimeoutException) return "The connection to " + host + " timed out: the network is too slow or dropped. Try again.";
+        String message = String.valueOf(e.getMessage());
+        if (message.contains("ENOSPC") || message.contains("No space left")) return "No space left on the phone while saving the download. Free some space and try again.";
+        return com.winlator.cmod.core.ErrorReport.describe(e) + "\n" + url;
+    }
+
     private static void downloadFileWithDetailedProgress(String fileUrl, File destination, DetailedProgressCallback callback) throws Exception {
         URL url = new URL(fileUrl);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
@@ -537,13 +572,18 @@ public class WineDownloader {
             String newUrl = conn.getHeaderField("Location");
             conn = (HttpURLConnection) new URL(newUrl).openConnection();
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 WinlatorMali");
+            conn.setConnectTimeout(25000);
+            conn.setReadTimeout(60000);
         }
 
+        status = conn.getResponseCode();
+        if (status != HttpURLConnection.HTTP_OK)
+            throw new java.io.IOException("The server answered HTTP " + status + " (" + conn.getResponseMessage() + ") instead of the file");
         long contentLength = conn.getContentLengthLong();
+        long totalRead = 0;
         try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(destination)) {
             byte[] buffer = new byte[65536];
             int read;
-            long totalRead = 0;
             long lastNotify = 0;
 
             while ((read = is.read(buffer)) != -1) {
@@ -557,6 +597,9 @@ public class WineDownloader {
                 }
             }
         }
+        if (contentLength > 0 && totalRead != contentLength)
+            throw new java.io.IOException(String.format(Locale.US, "The download stopped early: got %.1f MB of %.1f MB. The connection dropped; try again.",
+                totalRead / (1024.0 * 1024.0), contentLength / (1024.0 * 1024.0)));
     }
 
     // Wine Packages Adapter
