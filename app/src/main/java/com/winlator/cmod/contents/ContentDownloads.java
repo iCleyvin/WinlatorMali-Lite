@@ -216,7 +216,7 @@ public final class ContentDownloads {
             if (installed[0] != null) {
                 // Its catalog row shows it as installed from now on, whatever name the package gave itself.
                 manager.rememberInstalledFrom(task.url, installed[0].installDir);
-                finish(task, State.DONE, "Installed " + task.name, null);
+                finish(task, State.DONE, installed[0].alreadyInstalled ? task.name + " was already installed" : "Installed " + task.name, null);
             } else {
                 finish(task, State.FAILED, task.name + " not installed", error[0] != null ? error[0] : "Unable to install content");
             }

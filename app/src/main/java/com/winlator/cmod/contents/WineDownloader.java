@@ -370,7 +370,7 @@ public class WineDownloader {
                         contentsManager.syncContents();
                         activity.runOnUiThread(() -> {
                             llProgress.setVisibility(View.GONE);
-                            AppUtils.showToast(activity, title + " installed successfully!");
+                            AppUtils.showToast(activity, title + (profile.alreadyInstalled ? " was already installed" : " installed successfully!"));
                             if (onInstalledCallback != null) onInstalledCallback.run();
                             if (dialog != null && dialog.isShowing()) dialog.dismiss();
                         });

@@ -72,6 +72,8 @@ public class ContentProfile {
     public String releaseDateFormatted;
     // A Wine/Proton tarball without a profile: installed while it was extracted, nothing left to finish.
     public boolean installedDirect;
+    // Set by finishInstallContent when this very package (type, name and build) was already installed.
+    public boolean alreadyInstalled;
     // Winlator Mali Lite: the name the catalog says the package's own profile.json uses ("versionName"), when given.
     public String packageVerName;
     // Winlator Mali Lite: where an installed content lives (contents/<type>/<name>-<code> or imagefs/opt/<name>).

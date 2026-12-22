@@ -790,7 +790,7 @@ public class ContentsFragment extends Fragment {
                                 manager.syncContents();
                                 requireActivity().runOnUiThread(() -> {
                                     preloaderDialog.closeOnUiThread();
-                                    AppUtils.showToast(getContext(), profile.verName + " installed");
+                                    AppUtils.showToast(getContext(), profile.verName + (profile.alreadyInstalled ? " was already installed" : " installed"));
                                     loadContentList();
                                 });
                             }

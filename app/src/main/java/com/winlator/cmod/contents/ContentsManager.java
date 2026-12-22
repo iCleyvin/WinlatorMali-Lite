@@ -145,7 +145,7 @@ public class ContentsManager {
      * too, so both screens take a catalog entry for the same thing.
      */
     public static ContentProfile readCatalogEntry(JSONObject object, int index) {
-        String url = object.optString("remoteUrl", "");
+        String url = object.optString("remoteUrl", object.optString("url", ""));
         if (url.isEmpty()) return null;
 
         ContentProfile remoteProfile = new ContentProfile();
@@ -814,6 +814,14 @@ public class ContentsManager {
             return;
         }
         if (installPath.exists()) {
+            // The same package (type, name and build) installed before, whatever name the catalog gave it: not a failure.
+            if (isSamePackage(new File(installPath, PROFILE_NAME), profile)) {
+                FileUtils.delete(stagingDir);
+                profile.installDir = installPath;
+                profile.alreadyInstalled = true;
+                callback.onSucceed(profile);
+                return;
+            }
             callback.onFailed(InstallFailedReason.ERROR_EXIST, new java.io.IOException(installPath + " is already there. Remove that version in Contents first."));
             return;
         }
@@ -832,6 +840,14 @@ public class ContentsManager {
 
         profile.installDir = installPath;
         callback.onSucceed(profile);
+    }
+
+    /** Whether the profile.json at installedProfile names the same package as profile: type, name and build. */
+    boolean isSamePackage(File installedProfile, ContentProfile profile) {
+        if (!installedProfile.isFile()) return false;
+        ContentProfile installed = readProfile(installedProfile);
+        return installed != null && installed.type != null && installed.type == profile.type
+            && installed.verName != null && installed.verName.equals(profile.verName) && installed.verCode == profile.verCode;
     }
 
     public ContentProfile readProfile(File file) {
