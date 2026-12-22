@@ -34,8 +34,9 @@ public final class OutputTail {
 
     /**
      * Wine's own words for a program that crashed: its notices when it hands an unhandled exception or a missing
-     * function to the debugger (printed whatever WINEDEBUG says), and winedbg's summary. Nothing wider: "fixme:" and
-     * "err:" lines also say "Unhandled" about things that do not stop a game.
+     * function to the debugger, and winedbg's summary. Proton prints them only while some debug class is on: the
+     * session's quiet WINEDEBUG keeps one on for this (XServerDisplayActivity.QUIET_WINEDEBUG). Nothing wider:
+     * "fixme:" and "err:" lines also say "Unhandled" about things that do not stop a game.
      */
     public static boolean isCrashLine(String line) {
         return line.startsWith("wine: Unhandled ")

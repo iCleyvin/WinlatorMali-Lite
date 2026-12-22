@@ -1540,6 +1540,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (containerDataChanged) container.saveData();
     }
 
+    /**
+     * Wine's output when no log is asked for. Proton prints nothing at all under a bare "-all", not even its
+     * "wine: Unhandled page fault ..." notice or winedbg's summary, so a game that crashed after its window closed
+     * the session as if it had quit. One error channel that stays silent while nothing crashes brings both back
+     * (measured on the Pova with a program that writes to address 0x10: Proton 9.0 and 10.0-4 print them under
+     * "-all,err+seh"; a program that quits normally prints nothing more).
+     */
+    static final String QUIET_WINEDEBUG = "-all,err+seh";
+
     private void setupXEnvironment() throws PackageManager.NameNotFoundException {
 
         // Set environment variables
@@ -1550,7 +1559,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         String wineDebugChannels = preferences.getString("wine_debug_channels", SettingsFragment.DEFAULT_WINE_DEBUG_CHANNELS);
         envVars.put("WINEDEBUG", enableWineDebug && !wineDebugChannels.isEmpty()
                 ? "+" + wineDebugChannels.replace(",", ",+")
-                : "-all"
+                : QUIET_WINEDEBUG
         );
 
         // Log Manager "DXVK & VKD3D": on, their logs go into this session's log folder; off, the wrappers stay silent
