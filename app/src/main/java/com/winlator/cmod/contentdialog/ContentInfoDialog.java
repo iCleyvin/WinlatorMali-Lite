@@ -60,9 +60,12 @@ public class ContentInfoDialog extends ContentDialog {
             }
 
             boolean isCloud = profile.remoteUrl != null && !profile.remoteUrl.isEmpty();
+            // What it really is: a catalog entry is installed once it has an installed copy; a package picked from a
+            // file has no folder of its own until it is installed.
+            boolean installed = isCloud ? profile.installedAs != null : profile.installDir != null;
             llStatus.setVisibility(View.VISIBLE);
-            tvStatus.setText(isCloud ? "Cloud (Ready to Download)" : "Installed on Device");
-            tvStatus.setTextColor(isCloud ? 0xFF00A8FF : 0xFF2ECC71);
+            tvStatus.setText(installed ? "Installed on Device" : isCloud ? "Cloud (Ready to Download)" : "Ready to install");
+            tvStatus.setTextColor(installed ? 0xFF2ECC71 : 0xFF00A8FF);
 
             if (profile.desc != null && !profile.desc.isEmpty()) {
                 llDesc.setVisibility(View.VISIBLE);
