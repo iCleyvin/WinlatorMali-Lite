@@ -246,6 +246,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private GuestProgramLauncherComponent guestProgramLauncherComponent;
     // Winlator Mali Lite: to tell a session the player ended from one that ended on its own, and explain the latter.
     private volatile boolean userRequestedExit = false;
+    private final com.winlator.cmod.core.GameEndWatcher gameEndWatcher = new com.winlator.cmod.core.GameEndWatcher();
     private volatile boolean firstWindowShown = false;
     private EnvVars overrideEnvVars;
 
@@ -707,6 +708,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             @Override
             public void onDestroyWindow(Window window) {
                 Log.d("XServerDisplayActivity", "onDestroyWindow: Destroying window " + window.getClassName());
+                gameEndWatcher.onWindowClosed();
                 changeFrameRatingVisibility(window, null);
             }
         });
@@ -1026,6 +1028,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     private void exit() {
+        gameEndWatcher.stop();
         preloaderDialog.showOnUiThread(R.string.shutdown);
         com.winlator.cmod.perf.PerformanceManager.onGameStop(this);
         Executors.newSingleThreadExecutor().execute(() -> {
@@ -1089,6 +1092,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (isFinishing()) {
             stopService(new Intent(this, EmulationService.class));
         }
+        gameEndWatcher.stop();
         super.onDestroy();
     }
 
@@ -1672,7 +1676,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         // Pass final envVars to the launcher
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback((status) -> {
-            reportSessionEnd(status);
+            reportSessionEnd(gameEndWatcher.isClosing() ? 0 : status);
             exit();
         });
 
@@ -1701,6 +1705,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         // Start the WinHandler (writes events to the file)
         winHandler.start();
+
+        // Only a game's session: a container opened on its own is a desktop to stay in.
+        if (shortcut != null) gameEndWatcher.start();
 
         if (wineRequestHandler != null) wineRequestHandler.start();
 
