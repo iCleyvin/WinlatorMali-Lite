@@ -2606,6 +2606,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private static final String TAG = "DXWrapperExtraction";
 
     /** Adds a session problem when an archive could not be extracted. Returns ok. */
+    /** "None" in any case, or nothing: new containers keep ddrawrapper=none (lower case), old ones "None". */
+    private static boolean isNone(String wrapper) {
+        return wrapper == null || wrapper.trim().isEmpty() || wrapper.trim().equalsIgnoreCase("none");
+    }
+
     private boolean extracted(String what, boolean ok) {
         if (!ok) com.winlator.cmod.core.ErrorReport.addSessionProblem(getString(R.string.error_component_not_extracted, what, TarCompressorUtils.getLastError()));
         return ok;
@@ -2640,7 +2645,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 }
             }
 
-            if (vkd3dWrapper.contains("None")) {
+            if (isNone(vkd3dWrapper)) {
                 Log.d(TAG, "No VKD3D has been selected, restoring original d3d12");
                 restoreOriginalDllFiles(new String[]{"d3d12.dll", "d3d12core.dll"});
             }
@@ -2658,7 +2663,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             Log.d(TAG, "Extracting nglide wrapper");
             ok &= extracted("nGlide", TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "ddrawrapper/nglide.tzst", windowsDir, onExtractFileListener));
 
-            if (ddrawrapper.contains("None")) {
+            if (isNone(ddrawrapper)) {
                 Log.d(TAG, "No DDRaw wrapper has been selected, restoring original ddraw files");
                 restoreOriginalDllFiles(new String[]{ "ddraw.dll", "d3dimm.dll" });
             }
