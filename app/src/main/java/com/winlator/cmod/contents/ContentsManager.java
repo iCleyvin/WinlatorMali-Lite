@@ -387,6 +387,15 @@ public class ContentsManager {
             if (fileList != null) {
                 for (File file : fileList) {
                     if (!file.isDirectory()) continue;
+                    // An empty folder is no content: one left by an older version (a Wine installed without a profile
+                    // also got an empty contents/<type>/<name>-1) would hide the real one. Removed once it is clearly
+                    // not an install just starting (those fill theirs at once); File.delete only takes it if empty.
+                    String[] inside = file.list();
+                    if (inside != null && inside.length == 0) {
+                        if (System.currentTimeMillis() - file.lastModified() > 60_000L && !file.delete())
+                            Log.w("ContentsManager", "Could not remove the empty folder " + file);
+                        continue;
+                    }
                     File proFile = new File(file, PROFILE_NAME);
                     ContentProfile profile = null;
                     if (proFile.exists() && proFile.isFile()) {

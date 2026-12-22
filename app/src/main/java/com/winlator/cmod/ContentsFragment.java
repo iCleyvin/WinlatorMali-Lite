@@ -734,6 +734,7 @@ public class ContentsFragment extends Fragment {
                     ContentsManager.OnInstallFinishedCallback callback = new ContentsManager.OnInstallFinishedCallback() {
                         @Override
                         public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
+                            installingFromFile = false;
                             if (!isAdded() || getContext() == null || getActivity() == null) return;
                             String msg = ContentsManager.describeFailure(reason, e);
                             preloaderDialog.closeOnUiThread();
@@ -742,10 +743,21 @@ public class ContentsFragment extends Fragment {
 
                         @Override
                         public void onSucceed(ContentProfile profile) {
+                            // A Wine tarball without a profile is already in imagefs/opt: nothing is left to confirm or
+                            // copy (finishInstallContent would only leave an empty contents folder hiding it).
+                            if (profile.installedDirect) isExtracting = false;
+                            if (!isExtracting) installingFromFile = false;
                             if (!isAdded() || getContext() == null || getActivity() == null) return;
                             if (isExtracting) {
                                 ContentsManager.OnInstallFinishedCallback callback1 = this;
                                 requireActivity().runOnUiThread(() -> {
+                                    // The unpacked package stays in contents_tmp until the player confirms or drops it.
+                                    boolean[] going = {false};
+                                    Runnable dropped = () -> {
+                                        if (going[0]) return;
+                                        installingFromFile = false;
+                                        preloaderDialog.closeOnUiThread();
+                                    };
                                     ContentInfoDialog dialog = new ContentInfoDialog(getContext(), profile);
                                     ((TextView) dialog.findViewById(R.id.BTConfirm)).setText(R.string._continue);
                                     dialog.setOnConfirmCallback(() -> {
@@ -753,18 +765,32 @@ public class ContentsFragment extends Fragment {
                                         List<ContentProfile.ContentFile> untrustedFiles = manager.getUnTrustedContentFiles(profile);
                                         if (!untrustedFiles.isEmpty()) {
                                             ContentUntrustedDialog untrustedDialog = new ContentUntrustedDialog(getContext(), untrustedFiles);
-                                            untrustedDialog.setOnCancelCallback(preloaderDialog::closeOnUiThread);
-                                            untrustedDialog.setOnConfirmCallback(() -> manager.finishInstallContent(profile, callback1));
+                                            boolean[] accepted = {false};
+                                            untrustedDialog.setOnConfirmCallback(() -> {
+                                                accepted[0] = true;
+                                                manager.finishInstallContent(profile, callback1);
+                                            });
+                                            untrustedDialog.setOnDismissListener(d -> {
+                                                if (accepted[0]) return;
+                                                installingFromFile = false;
+                                                preloaderDialog.closeOnUiThread();
+                                            });
+                                            going[0] = true;
                                             untrustedDialog.show();
-                                        } else manager.finishInstallContent(profile, callback1);
+                                        } else {
+                                            going[0] = true;
+                                            manager.finishInstallContent(profile, callback1);
+                                        }
                                     });
-                                    dialog.setOnCancelCallback(preloaderDialog::closeOnUiThread);
+                                    // Cancel, Back or a tap outside: dropped.
+                                    dialog.setOnDismissListener(d -> dropped.run());
                                     dialog.show();
                                 });
                             } else {
                                 manager.syncContents();
                                 requireActivity().runOnUiThread(() -> {
                                     preloaderDialog.closeOnUiThread();
+                                    AppUtils.showToast(getContext(), profile.verName + " installed");
                                     loadContentList();
                                 });
                             }
@@ -773,8 +799,9 @@ public class ContentsFragment extends Fragment {
 
                     try {
                         manager.extraContentFile(data.getData(), callback);
-                    } finally {
+                    } catch (RuntimeException e) {
                         installingFromFile = false;
+                        throw e;
                     }
                 });
             } catch (Exception e) {
