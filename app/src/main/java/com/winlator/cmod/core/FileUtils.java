@@ -302,50 +302,80 @@ public abstract class FileUtils {
      * Winlator Mali Lite: copies a file or folder that came from a package (a .wcp, a download) to dst, which must end
      * up inside dstRoot. A link in the source, at any depth, is copied as the file or folder it leads to when that is
      * inside srcRoot (the package); one that leads out of it, or to nothing, is not copied and is reported. No link
-     * is copied as a link. A link at a target file is replaced, not written through; and every target is checked,
-     * links resolved, to be inside dstRoot before anything is written (a folder link that stays inside, such as
-     * home/xuser, is kept). The source itself, every folder on its path resolved, must be inside srcRoot: a link in a
-     * middle folder of the path is not followed out either. Returns what could not be copied ("path: why"); empty
-     * when everything was.
+     * is copied as a link. A folder reached through links is copied once per call: a second link to it, or a link back
+     * into a folder being copied (a loop), adds nothing that is not already copied, so it is skipped (logged, not a
+     * failure). A copy past maxUntrustedEntries or maxUntrustedBytes stops with that said. A link at a target file is
+     * replaced, not written through; and every target is checked, links resolved, to be inside dstRoot before anything
+     * is written (a folder link that stays inside, such as home/xuser, is kept). The source itself, every folder on its
+     * path resolved, must be inside srcRoot: a link in a middle folder of the path is not followed out either. Returns
+     * what could not be copied ("path: why"); empty when everything was.
      */
     public static java.util.List<String> copyUntrusted(File src, File srcRoot, File dst, File dstRoot) {
-        java.util.List<String> failed = new java.util.ArrayList<>();
+        UntrustedCopy copy = new UntrustedCopy(srcRoot, dstRoot);
         String name = src.getName();
         if (!PathSafety.isInside(srcRoot, src)) {
-            failed.add(name + ": " + src + " leads out of " + srcRoot + ", refused");
-            return failed;
+            copy.failed.add(name + ": " + src + " leads out of " + srcRoot + ", refused");
+            return copy.failed;
         }
-        copyUntrusted(src, srcRoot, dst, dstRoot, name, failed, new java.util.HashSet<>());
-        return failed;
+        copy.copy(src, dst, name, false);
+        return copy.failed;
     }
 
-    // "open" holds the folders being copied on the way here, so a link back into one of them cannot loop.
-    private static void copyUntrusted(File src, File srcRoot, File dst, File dstRoot, String name, java.util.List<String> failed, java.util.Set<String> open) {
-        // The package's own link to one of its own files or folders is copied as that file or folder.
-        if (isSymlink(src)) {
-            File target = null;
-            try {
-                if (PathSafety.isInside(srcRoot, src)) target = src.getCanonicalFile();
-            } catch (IOException e) {
-                // Not resolved: refused just below.
+    // Far above any real package (a Proton layer is some 10,000 files and 2 GB); a package made to multiply itself
+    // through links stops here instead of filling the phone. Not final so the tests can lower them.
+    static long maxUntrustedEntries = 200_000;
+    static long maxUntrustedBytes = 16L << 30;
+
+    private static final class UntrustedCopy {
+        final File srcRoot, dstRoot;
+        final java.util.List<String> failed = new java.util.ArrayList<>();
+        // The folders being copied on the way here (a link back into one is a loop), and those already copied
+        // through a link in this call.
+        final java.util.Set<String> open = new java.util.HashSet<>(), throughLink = new java.util.HashSet<>();
+        long entries, bytes;
+        boolean stopped;
+
+        UntrustedCopy(File srcRoot, File dstRoot) {
+            this.srcRoot = srcRoot;
+            this.dstRoot = dstRoot;
+        }
+
+        void copy(File src, File dst, String name, boolean viaLink) {
+            if (stopped) return;
+            // The package's own link to one of its own files or folders is copied as that file or folder.
+            if (isSymlink(src)) {
+                File target = null;
+                try {
+                    if (PathSafety.isInside(srcRoot, src)) target = src.getCanonicalFile();
+                } catch (IOException e) {
+                    // Not resolved: refused just below.
+                }
+                if (target == null || !target.exists()) {
+                    failed.add(name + ": is a link that leads " + (target == null ? "out of the package" : "to nothing") + ", not copied");
+                    return;
+                }
+                src = target;
+                viaLink = true;
             }
-            if (target == null || !target.exists()) {
-                failed.add(name + ": is a link that leads " + (target == null ? "out of the package" : "to nothing") + ", not copied");
+            boolean folder = src.isDirectory();
+            if (!folder && !src.isFile()) {
+                failed.add(name + ": not a regular file" + (src.exists() ? "" : " (missing)"));
                 return;
             }
-            src = target;
+            if (++entries > maxUntrustedEntries) {
+                stop(name, "more than " + maxUntrustedEntries + " files and folders");
+                return;
+            }
+            // Checked before anything is created: mkdirs through a link would already have written outside.
+            if (!PathSafety.isInside(dstRoot, new File(folder ? dst : dst.getAbsoluteFile().getParentFile(), "x"))) {
+                failed.add(name + ": its target " + dst + " leads out of " + dstRoot + ", not copied");
+                return;
+            }
+            if (folder) copyFolder(src, dst, name, viaLink);
+            else copyFile(src, dst, name);
         }
-        boolean folder = src.isDirectory();
-        if (!folder && !src.isFile()) {
-            failed.add(name + ": not a regular file" + (src.exists() ? "" : " (missing)"));
-            return;
-        }
-        // Checked before anything is created: mkdirs through a link would already have written outside.
-        if (!PathSafety.isInside(dstRoot, new File(folder ? dst : dst.getAbsoluteFile().getParentFile(), "x"))) {
-            failed.add(name + ": its target " + dst + " leads out of " + dstRoot + ", not copied");
-            return;
-        }
-        if (folder) {
+
+        private void copyFolder(File src, File dst, String name, boolean viaLink) {
             String key;
             try {
                 key = src.getCanonicalPath();
@@ -353,7 +383,11 @@ public abstract class FileUtils {
                 key = src.getAbsolutePath();
             }
             if (open.contains(key)) {
-                failed.add(name + ": a link leads back into a folder being copied, not copied again");
+                Log.d("FileUtils", name + " leads back into " + key + ", which is being copied: skipped");
+                return;
+            }
+            if (viaLink && !throughLink.add(key)) {
+                Log.d("FileUtils", name + " leads to " + key + ", already copied through another link: skipped");
                 return;
             }
             if (!dst.isDirectory() && !dst.mkdirs()) {
@@ -367,32 +401,44 @@ public abstract class FileUtils {
             }
             open.add(key);
             try {
-                for (String child : names) copyUntrusted(new File(src, child), srcRoot, new File(dst, child), dstRoot, name + "/" + child, failed, open);
+                for (String child : names) copy(new File(src, child), new File(dst, child), name + "/" + child, false);
             } finally {
                 open.remove(key);
             }
-            return;
         }
-        File parent = dst.getAbsoluteFile().getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-            failed.add(name + ": could not create " + parent);
-            return;
-        }
-        if (isSymlink(dst)) dst.delete();
-        else if (dst.isDirectory()) {
-            failed.add(name + ": a folder is in the way at " + dst);
-            return;
-        }
-        try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
-            FileChannel inChannel = in.getChannel(), outChannel = out.getChannel();
-            long size = inChannel.size();
-            for (long done = 0; done < size; ) {
-                long n = inChannel.transferTo(done, size - done, outChannel);
-                if (n <= 0) throw new IOException("the copy stopped at " + done + " of " + size + " bytes");
-                done += n;
+
+        private void copyFile(File src, File dst, String name) {
+            bytes += src.length();
+            if (bytes > maxUntrustedBytes) {
+                stop(name, "more than " + StringUtils.formatBytes(maxUntrustedBytes));
+                return;
             }
-        } catch (IOException e) {
-            failed.add(name + ": " + describeWriteFailure(dst, e));
+            File parent = dst.getAbsoluteFile().getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                failed.add(name + ": could not create " + parent);
+                return;
+            }
+            if (isSymlink(dst)) dst.delete();
+            else if (dst.isDirectory()) {
+                failed.add(name + ": a folder is in the way at " + dst);
+                return;
+            }
+            try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
+                FileChannel inChannel = in.getChannel(), outChannel = out.getChannel();
+                long size = inChannel.size();
+                for (long done = 0; done < size; ) {
+                    long n = inChannel.transferTo(done, size - done, outChannel);
+                    if (n <= 0) throw new IOException("the copy stopped at " + done + " of " + size + " bytes");
+                    done += n;
+                }
+            } catch (IOException e) {
+                failed.add(name + ": " + describeWriteFailure(dst, e));
+            }
+        }
+
+        private void stop(String name, String what) {
+            stopped = true;
+            failed.add(name + ": the package copies " + what + " (through its links), far more than any real one: the copy was stopped there");
         }
     }
 
