@@ -1106,7 +1106,9 @@ public class FileManagerFragment extends Fragment {
         String folderName = file.getName().replaceAll("(?i)\\.(tar\\.xz|tar\\.zst|tar|txz|tzst|zip)$", "");
         if (folderName.equals(file.getName())) folderName += "_extracted";
         File outputDir = new File(currentDir, folderName);
-        if (!outputDir.exists()) outputDir.mkdirs();
+        // A folder made here for a failed extraction is taken away again: nothing half-unpacked is left behind.
+        boolean madeHere = !outputDir.exists();
+        if (madeHere) outputDir.mkdirs();
 
         Toast.makeText(getContext(), "Extracting to " + folderName + "...", Toast.LENGTH_SHORT).show();
         
@@ -1120,6 +1122,14 @@ public class FileManagerFragment extends Fragment {
             } else {
                 success = TarCompressorUtils.extractTar(file, outputDir, null);
             }
+            // Read on this thread: the reason is kept per thread.
+            String failure = success ? null : TarCompressorUtils.getLastError();
+            if (failure == null && !success) failure = file.getName() + " could not be extracted.";
+            if (!success && madeHere) {
+                String left = com.winlator.cmod.core.FileUtils.deleteOrWhy(outputDir);
+                if (left != null) failure += "\n\nWhat it unpacked is still in " + outputDir + " (" + left + ").";
+            }
+            String error = failure;
 
             if (getActivity() != null) {
                 getActivity().runOnUiThread(() -> {
@@ -1127,7 +1137,7 @@ public class FileManagerFragment extends Fragment {
                         Toast.makeText(getContext(), "Extraction complete", Toast.LENGTH_SHORT).show();
                         loadFiles();
                     } else {
-                        Toast.makeText(getContext(), "Extraction failed", Toast.LENGTH_SHORT).show();
+                        com.winlator.cmod.core.ErrorReport.show(getActivity(), "Extraction failed", error);
                     }
                 });
             }

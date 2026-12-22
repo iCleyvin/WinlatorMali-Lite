@@ -122,9 +122,39 @@ public final class ContentDownloads {
         return null;
     }
 
+    // Work folders of downloads running now (here and in WineDownloader), which the startup cleanup leaves alone.
+    // Taking one and moving one aside both hold this lock, so they cannot race.
+    private static final java.util.Set<String> workDirsInUse = new java.util.HashSet<>();
+    public static final String TRASH_PREFIX = ".trash-";
+
+    /** A new work folder for a download of url, in the app's files (the cache is cleared by the Contents screen). */
+    public static File claimWorkDir(Context context, String url) {
+        File workDir = new File(context.getFilesDir(), "content_downloads/" + Integer.toHexString(url.hashCode()) + "_" + System.nanoTime());
+        synchronized (workDirsInUse) {
+            workDirsInUse.add(workDir.getName());
+        }
+        return workDir;
+    }
+
+    /** Deletes a work folder from claimWorkDir and lets it go. */
+    public static void releaseWorkDir(File workDir) {
+        FileUtils.delete(workDir);
+        synchronized (workDirsInUse) {
+            workDirsInUse.remove(workDir.getName());
+        }
+    }
+
+    /** For the startup cleanup: moves a work folder nobody is using aside in one rename. Returns it, or null. */
+    public static File moveWorkDirAside(File workDir) {
+        synchronized (workDirsInUse) {
+            if (workDirsInUse.contains(workDir.getName())) return null;
+            File trash = new File(workDir.getParentFile(), TRASH_PREFIX + workDir.getName());
+            return workDir.renameTo(trash) ? trash : null;
+        }
+    }
+
     private static void run(Context context, Task task) {
-        // Kept in the app's files, not its cache: the cache is cleared when the Contents screen closes.
-        File workDir = new File(context.getFilesDir(), "content_downloads/" + Integer.toHexString(task.url.hashCode()) + "_" + System.nanoTime());
+        File workDir = claimWorkDir(context, task.url);
         File archive = new File(workDir, "package");
         File stagingDir = new File(workDir, "staging");
         workDir.mkdirs();
@@ -193,7 +223,7 @@ public final class ContentDownloads {
         } catch (Exception e) {
             finish(task, State.FAILED, task.name + " not installed", com.winlator.cmod.core.ErrorReport.describe(e));
         } finally {
-            FileUtils.delete(workDir);
+            releaseWorkDir(workDir);
         }
     }
 

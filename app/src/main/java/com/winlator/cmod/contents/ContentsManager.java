@@ -463,6 +463,15 @@ public class ContentsManager {
         return null;
     }
 
+    /** The folder a catalog download from url was installed into, while it is still there; else null. */
+    public static File installedFrom(Context context, String url) {
+        if (url == null) return null;
+        String path = context.getSharedPreferences("contents_manager_prefs", Context.MODE_PRIVATE).getString(INSTALLED_FROM + url, null);
+        if (path == null) return null;
+        File dir = new File(path);
+        return dir.isDirectory() ? dir : null;
+    }
+
     /** Remembers which folder a catalog download was installed into, so its row shows it whatever the names say. */
     public void rememberInstalledFrom(String url, File installDir) {
         if (url == null || installDir == null) return;
@@ -495,6 +504,24 @@ public class ContentsManager {
         extraContentFile(uri, getTmpDir(context), sourceName, callback);
     }
 
+    /**
+     * The imagefs/opt folder name for a Wine tarball without a profile, from its file name: lower case and starting with
+     * "wine-" or "proton-", which is what the Wine lists and WineInfo recognise. "GE-Proton10-34.tar.xz" becomes
+     * "proton-ge-proton10-34"; "wine-9.0-x86_64.tzst" stays "wine-9.0-x86_64".
+     */
+    public static String wineFolderName(String fileName) {
+        String name = fileName.trim();
+        for (String ext : new String[]{".tar.xz", ".tar.zst", ".tzst", ".txz", ".wcp", ".tar"}) {
+            if (name.toLowerCase(java.util.Locale.ROOT).endsWith(ext)) {
+                name = name.substring(0, name.length() - ext.length());
+                break;
+            }
+        }
+        name = name.toLowerCase(java.util.Locale.ROOT);
+        if (name.startsWith("wine-") || name.startsWith("proton-")) return name;
+        return (name.contains("proton") ? "proton-" : "wine-") + name;
+    }
+
     // Extracts into the given staging directory, so several packages can be installed at the same time.
     public void extraContentFile(Uri uri, File file, OnInstallFinishedCallback callback) {
         extraContentFile(uri, file, null, callback);
@@ -509,14 +536,21 @@ public class ContentsManager {
         file.mkdirs();
 
         boolean ret = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, uri, file);
-        String zstdError = TarCompressorUtils.getLastError();
-        if (!ret)
+        String error = TarCompressorUtils.getLastError();
+        // XZ is tried only when the file is not zstd at all. A zstd package that failed on the way (an entry outside
+        // its folder, a full phone, a write error) failed for that reason, and a second try would only hide it.
+        if (!ret && TarCompressorUtils.isNotThisFormat(error)) {
+            FileUtils.delete(file);
+            file.mkdirs();
             ret = TarCompressorUtils.extract(TarCompressorUtils.Type.XZ, context, uri, file);
+            // Neither format: the XZ attempt says so; otherwise its own reason is the real one.
+            error = TarCompressorUtils.getLastError();
+        }
         if (!ret) {
-            // A write error (full storage) is the real cause even when the XZ attempt then failed to read it.
-            String error = zstdError != null && zstdError.startsWith("Failed while writing") ? zstdError : TarCompressorUtils.getLastError();
-            boolean noSpace = error != null && error.contains("ENOSPC") || error != null && error.contains("No space left");
-            callback.onFailed(noSpace ? InstallFailedReason.ERROR_NOSPACE : InstallFailedReason.ERROR_BADTAR, new java.io.IOException(error));
+            boolean noSpace = error != null && (error.contains("ENOSPC") || error.contains("No space left"));
+            InstallFailedReason reason = noSpace ? InstallFailedReason.ERROR_NOSPACE
+                : TarCompressorUtils.isBadArchive(error) ? InstallFailedReason.ERROR_BADTAR : InstallFailedReason.ERROR_UNKNOWN;
+            callback.onFailed(reason, new java.io.IOException(error));
             return;
         }
 
@@ -527,9 +561,9 @@ public class ContentsManager {
             File libDir = new File(file, "lib");
             if (binDir.exists() && libDir.exists()) {
                 String source = sourceName != null && !sourceName.isEmpty() ? sourceName : new File(String.valueOf(uri.getPath())).getName();
-                String name = source.replace(".tzst", "").replace(".wcp", "").replace(".tar.xz", "").replace(".txz", "");
+                String name = wineFolderName(source);
                 ContentProfile autoProfile = new ContentProfile();
-                autoProfile.type = name.contains("proton") ? ContentProfile.ContentType.CONTENT_TYPE_PROTON : ContentProfile.ContentType.CONTENT_TYPE_WINE;
+                autoProfile.type = name.startsWith("proton-") ? ContentProfile.ContentType.CONTENT_TYPE_PROTON : ContentProfile.ContentType.CONTENT_TYPE_WINE;
                 autoProfile.verName = name;
                 autoProfile.verCode = 1;
                 autoProfile.desc = "Auto-installed Wine runtime";
@@ -597,7 +631,8 @@ public class ContentsManager {
      * be removed fails the install. Returns whether the install can go on.
      */
     private boolean keepOnlyInnerLinks(File packageDir, ContentProfile profile, OnInstallFinishedCallback callback) {
-        List<String> removed = removeLinksLeadingOut(packageDir);
+        // Links into imagefs are the app's own Linux files (a package may point at its libraries): kept as well.
+        List<String> removed = removeLinksLeadingOut(packageDir, new File(context.getFilesDir(), "imagefs"));
         for (String link : removed) {
             if (!link.endsWith("(could not be removed)")) continue;
             FileUtils.delete(packageDir);
@@ -611,8 +646,11 @@ public class ContentsManager {
         return true;
     }
 
-    /** Deletes every link under root (links not followed) whose target, resolved, is outside root; returns "path -> target". */
-    static List<String> removeLinksLeadingOut(File root) {
+    /**
+     * Deletes every link under root (links not followed) whose target, resolved, is neither inside root nor inside one
+     * of the allowed folders; returns "path -> target" for each.
+     */
+    static List<String> removeLinksLeadingOut(File root, File... allowed) {
         List<String> removed = new ArrayList<>();
         java.util.ArrayDeque<File> folders = new java.util.ArrayDeque<>();
         folders.add(root);
@@ -622,6 +660,9 @@ public class ContentsManager {
             for (File child : children) {
                 if (FileUtils.isSymlink(child)) {
                     if (com.winlator.cmod.core.PathSafety.isInside(root, child)) continue;
+                    boolean intoAllowed = false;
+                    for (File dir : allowed) intoAllowed |= com.winlator.cmod.core.PathSafety.isInside(dir, child);
+                    if (intoAllowed) continue;
                     String target;
                     try {
                         target = java.nio.file.Files.readSymbolicLink(child.toPath()).toString();

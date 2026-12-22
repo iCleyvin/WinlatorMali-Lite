@@ -22,8 +22,9 @@ import java.util.List;
 /**
  * Winlator Mali Lite: what an interrupted container creation or content download leaves behind, found once per start
  * of the app. Our own staging folders (".creating-xuser-N", "content_downloads/...") are removed and the player is told
- * what went and how much space came back. A container folder without its settings file (left by older versions) is
- * only offered for deletion. A folder holding a ".container" file is never deleted.
+ * what went and how much space came back; a staging folder marked done (ContainerManager.DONE_SUFFIX) is a finished
+ * container and is put in place instead. A container folder without its settings file (left by older versions) is only
+ * offered for deletion, and a container folder holding a ".container" file is never deleted.
  */
 public final class LeftoverCleanup {
     private static final String TAG = "LeftoverCleanup";
@@ -69,27 +70,58 @@ public final class LeftoverCleanup {
         return files != null ? files : new File[0];
     }
 
-    // Container creations cut short. One with its settings file only missed the final move: that move is done now.
+    // Container creations and copies cut short. One marked done only missed the final move: that move is done now.
+    // Anything else is moved aside in one rename (unless a creation is using it right now) and only then deleted.
     private static void sweepStaging(File home, Report report) {
         for (File dir : list(home)) {
             String name = dir.getName();
-            if (!name.startsWith(ContainerManager.STAGING_PREFIX) || ContainerManager.isStagingInUse(name) || FileUtils.isSymlink(dir)) continue;
-            if (new File(dir, ".container").exists()) {
-                File target = new File(home, name.substring(ContainerManager.STAGING_PREFIX.length()));
-                if (!target.exists() && dir.renameTo(target))
-                    report.recovered.add(target.getName());
-                else
-                    report.problems.add(dir + " holds a finished container that could not be moved to " + target + " (already there?). It was left as it is.");
+            if (FileUtils.isSymlink(dir)) continue;
+            if (name.startsWith(ContainerManager.TRASH_PREFIX)) {
+                removeDir(dir, "an interrupted cleanup (" + name + ")", report);
                 continue;
             }
-            removeDir(dir, "an interrupted container creation (" + name + ")", report);
+            if (!name.startsWith(ContainerManager.STAGING_PREFIX) || ContainerManager.isStagingInUse(name)) continue;
+            if (name.endsWith(ContainerManager.DONE_SUFFIX)) {
+                ContainerManager.removeStaleDoneMarker(dir);
+                continue;
+            }
+            if (ContainerManager.isStagingDone(dir)) {
+                File target = new File(home, name.substring(ContainerManager.STAGING_PREFIX.length()));
+                String problem = ContainerManager.recoverStaging(dir, target);
+                if (problem == null) report.recovered.add(nameOf(target));
+                else if (!ContainerManager.isStagingInUse(name))
+                    report.problems.add(dir + " holds a finished container that could not be put in place: " + problem + " It was left as it is.");
+                continue;
+            }
+            File aside = ContainerManager.moveStagingAside(dir);
+            if (aside != null) removeDir(aside, "an interrupted container creation or copy (" + name + ")", report);
+            else if (dir.exists() && !ContainerManager.isStagingInUse(name))
+                report.problems.add("Could not move " + dir + " aside to remove it (left by an interrupted container creation or copy).");
         }
     }
 
-    // Downloads cut short: nothing in this process is downloading yet, so every folder there is a leftover.
+    // The container's own name, as the list shows it ("xuser-5" only when its settings cannot be read).
+    private static String nameOf(File containerDir) {
+        try {
+            String name = new org.json.JSONObject(FileUtils.readString(new File(containerDir, ".container"))).optString("name", "");
+            if (!name.isEmpty()) return "\"" + name + "\"";
+        } catch (Exception e) {
+            Log.w(TAG, "Could not read the name of " + containerDir, e);
+        }
+        return containerDir.getName();
+    }
+
+    // Downloads cut short. A folder a download is using right now (here or in the Wine downloader) is left alone; the
+    // others are moved aside in one rename and then deleted.
     private static void sweepDownloads(File downloads, Report report) {
-        if (!ContentDownloads.getActiveTasks().isEmpty()) return;
-        for (File dir : list(downloads)) removeDir(dir, "an interrupted download (" + dir.getName() + ")", report);
+        for (File dir : list(downloads)) {
+            if (dir.getName().startsWith(ContentDownloads.TRASH_PREFIX)) {
+                removeDir(dir, "an interrupted cleanup (" + dir.getName() + ")", report);
+                continue;
+            }
+            File aside = ContentDownloads.moveWorkDirAside(dir);
+            if (aside != null) removeDir(aside, "an interrupted download (" + dir.getName() + ")", report);
+        }
     }
 
     private static void removeDir(File dir, String what, Report report) {
@@ -125,8 +157,14 @@ public final class LeftoverCleanup {
             String what = report.removed.size() == 1 ? report.removed.get(0) : report.removed.size() + " leftovers of interrupted work";
             AppUtils.showToast(app, "Cleaned up " + what + ": " + StringUtils.formatBytes(report.freed) + " freed");
         }
-        if (!report.recovered.isEmpty())
+        if (!report.recovered.isEmpty()) {
             AppUtils.showToast(app, "Finished setting up container " + String.join(", ", report.recovered) + " (its creation had been interrupted)");
+            // The list may have been read before: shown again with it.
+            if (activity instanceof androidx.fragment.app.FragmentActivity && !activity.isFinishing() && !activity.isDestroyed()) {
+                androidx.fragment.app.Fragment shown = ((androidx.fragment.app.FragmentActivity) activity).getSupportFragmentManager().findFragmentById(R.id.FLFragmentContainer);
+                if (shown instanceof com.winlator.cmod.ContainersFragment) ((com.winlator.cmod.ContainersFragment) shown).reloadContainers();
+            }
+        }
         if (activity.isFinishing() || activity.isDestroyed()) return;
         if (!report.problems.isEmpty())
             ErrorReport.show(activity, "Leftovers not cleaned up", String.join("\n\n", report.problems));

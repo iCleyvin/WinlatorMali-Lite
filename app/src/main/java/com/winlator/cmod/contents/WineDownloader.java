@@ -329,7 +329,7 @@ public class WineDownloader {
         Executors.newSingleThreadExecutor().execute(() -> {
             // One work folder per download, named from the URL's hash, with fixed names inside: nothing the catalog
             // says ends up in a path here. In the app's files, not its cache (the Contents screen empties the cache).
-            File workDir = new File(activity.getFilesDir(), "content_downloads/" + Integer.toHexString(urlStr.hashCode()) + "_" + System.nanoTime());
+            File workDir = ContentDownloads.claimWorkDir(activity, urlStr);
             File wcpFile = new File(workDir, "package");
             File stagingDir = new File(workDir, "staging");
             try {
@@ -354,14 +354,16 @@ public class WineDownloader {
                 ContentsManager.OnInstallFinishedCallback done = new ContentsManager.OnInstallFinishedCallback() {
                     @Override
                     public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
-                        FileUtils.delete(workDir);
+                        ContentDownloads.releaseWorkDir(workDir);
                         activity.runOnUiThread(() -> llProgress.setVisibility(View.GONE));
                         com.winlator.cmod.core.ErrorReport.show(activity, "Installation failed", ContentsManager.describeFailure(reason, e));
                     }
 
                     @Override
                     public void onSucceed(ContentProfile profile) {
-                        FileUtils.delete(workDir);
+                        ContentDownloads.releaseWorkDir(workDir);
+                        // Its catalog row in Contents shows it as installed too, whatever name the package gave itself.
+                        contentsManager.rememberInstalledFrom(urlStr, profile.installDir);
                         contentsManager.syncContents();
                         activity.runOnUiThread(() -> {
                             llProgress.setVisibility(View.GONE);
@@ -387,7 +389,7 @@ public class WineDownloader {
 
             } catch (Exception e) {
                 Log.e(TAG, "Download error", e);
-                FileUtils.delete(workDir);
+                ContentDownloads.releaseWorkDir(workDir);
                 activity.runOnUiThread(() -> llProgress.setVisibility(View.GONE));
                 com.winlator.cmod.core.ErrorReport.show(activity, title + " not downloaded", describeDownloadError(e, urlStr));
             }
@@ -547,8 +549,22 @@ public class WineDownloader {
 
         public WinePackageAdapter(Context context, List<CloudWineOption> items, List<String> installedVersions, CuratedCallback onAction) {
             super(context, 0, items);
-            this.installedVersions = installedVersions;
+            this.installedVersions = withTypedNames(context, installedVersions);
             this.onAction = onAction;
+        }
+
+        // A package installed into Contents keeps its folder as "<version>-<build>" ("9.0-arm64ec-0"), while the
+        // catalog calls it "proton-9.0-arm64ec": its typed name is added so the two meet.
+        private static List<String> withTypedNames(Context context, List<String> installed) {
+            List<String> names = new ArrayList<>(installed);
+            for (ContentProfile.ContentType type : new ContentProfile.ContentType[]{ContentProfile.ContentType.CONTENT_TYPE_PROTON, ContentProfile.ContentType.CONTENT_TYPE_WINE}) {
+                String prefix = type == ContentProfile.ContentType.CONTENT_TYPE_PROTON ? "proton-" : "wine-";
+                for (String name : installed) {
+                    if (name.startsWith(prefix) || !new File(ContentsManager.getContentTypeDir(context, type), name).isDirectory()) continue;
+                    names.add(prefix + name.replaceFirst("-\\d+$", ""));
+                }
+            }
+            return names;
         }
 
         @Override
@@ -569,9 +585,13 @@ public class WineDownloader {
             tvTitle.setText(item.title);
             tvSub.setText(item.description);
 
-            boolean isInstalled = false;
-            for (String inst : installedVersions) {
-                if (inst.equalsIgnoreCase(item.targetVersionName) || inst.contains(item.targetVersionName) || item.targetVersionName.contains(inst)) {
+            // A download from this very address whose folder is still there is installed, whatever the names say.
+            boolean isInstalled = ContentsManager.installedFrom(getContext(), item.runtimeUrl) != null;
+            // Names compared without case: a Wine installed without a profile is kept in lower case (wine-/proton-...).
+            String target = item.targetVersionName.toLowerCase(Locale.ROOT);
+            for (String installedName : isInstalled ? java.util.Collections.<String>emptyList() : installedVersions) {
+                String inst = installedName.toLowerCase(Locale.ROOT);
+                if (!target.isEmpty() && !inst.isEmpty() && (inst.equals(target) || inst.contains(target) || target.contains(inst))) {
                     isInstalled = true;
                     break;
                 }

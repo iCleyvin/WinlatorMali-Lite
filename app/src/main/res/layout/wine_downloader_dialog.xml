@@ -42,39 +42,7 @@
             android:contentDescription="Refresh Content Source" />
     </LinearLayout>
 
-    <!-- Wine/Proton List Container -->
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="270dp">
-
-        <ProgressBar
-            android:id="@+id/PBSourcesLoading"
-            android:layout_width="36dp"
-            android:layout_height="36dp"
-            android:layout_gravity="center"
-            android:visibility="gone" />
-
-        <TextView
-            android:id="@+id/TVEmptyList"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:gravity="center"
-            android:text="No Wine or Proton runtimes found in this source."
-            android:textSize="13sp"
-            android:textColor="?android:attr/textColorSecondary"
-            android:visibility="gone" />
-
-        <ListView
-            android:id="@+id/LVWineList"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:divider="@drawable/content_dialog_divider"
-            android:dividerHeight="1dp"
-            android:scrollbars="vertical" />
-    </FrameLayout>
-
-    <!-- Live Download Progress Panel -->
+    <!-- Live Download Progress Panel: above the list, so a short (landscape) screen never pushes it out of sight -->
     <LinearLayout
         android:id="@+id/LLDownloadProgressPanel"
         android:layout_width="match_parent"
@@ -82,7 +50,7 @@
         android:orientation="vertical"
         android:background="@drawable/bordered_panel_dark"
         android:padding="12dp"
-        android:layout_marginTop="10dp"
+        android:layout_marginBottom="10dp"
         android:visibility="gone">
 
         <TextView
@@ -129,5 +97,38 @@
                 android:textColor="?attr/colorAccent" />
         </LinearLayout>
     </LinearLayout>
+
+
+    <!-- Wine/Proton List Container -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="270dp">
+
+        <ProgressBar
+            android:id="@+id/PBSourcesLoading"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_gravity="center"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/TVEmptyList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:text="No Wine or Proton runtimes found in this source."
+            android:textSize="13sp"
+            android:textColor="?android:attr/textColorSecondary"
+            android:visibility="gone" />
+
+        <ListView
+            android:id="@+id/LVWineList"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:divider="@drawable/content_dialog_divider"
+            android:dividerHeight="1dp"
+            android:scrollbars="vertical" />
+    </FrameLayout>
 
 </LinearLayout>

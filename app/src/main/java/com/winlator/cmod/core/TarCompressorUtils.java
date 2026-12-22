@@ -38,6 +38,19 @@ public abstract class TarCompressorUtils {
         return lastError.get();
     }
 
+    private static final String NOT_THIS_FORMAT = "The archive could not be read";
+    private static final String DAMAGED = "The archive is damaged";
+
+    /** Whether an extract error means the file is not in the format that was tried: nothing was written yet. */
+    public static boolean isNotThisFormat(String error) {
+        return error != null && error.startsWith(NOT_THIS_FORMAT);
+    }
+
+    /** Whether an extract error means the archive itself is broken (not this format, or damaged part way). */
+    public static boolean isBadArchive(String error) {
+        return error != null && (error.startsWith(NOT_THIS_FORMAT) || error.startsWith(DAMAGED));
+    }
+
     private static boolean fail(String reason) {
         lastError.set(reason);
         Log.e("TarCompressorUtils", reason);
@@ -217,6 +230,9 @@ public abstract class TarCompressorUtils {
     private static boolean extract(Type type, InputStream source, File destination, OnExtractFileListener onExtractFileListener) {
         if (source == null) return fail("Could not open the file to extract");
         File current = null;
+        // Set while a file is being written, so a failure says whether the phone (full, read-only) or the archive
+        // (cut short, damaged) broke.
+        boolean writing = false;
         try (InputStream inStream = getCompressorInputStream(type, source);
              ArchiveInputStream tar = new TarArchiveInputStream(inStream)) {
             TarArchiveEntry entry;
@@ -237,6 +253,10 @@ public abstract class TarCompressorUtils {
                     if (!file.isDirectory()) file.mkdirs();
                 }
                 else {
+                    // Archives made without folder entries (tar of a file list) are fine too: the guard has already
+                    // checked that this path stays inside the destination.
+                    File parent = file.getParentFile();
+                    if (parent != null && !parent.isDirectory()) parent.mkdirs();
                     if (entry.isSymbolicLink()) {
                         FileUtils.symlink(entry.getLinkName(), file.getAbsolutePath());
                         guard.linkCreated();
@@ -244,9 +264,18 @@ public abstract class TarCompressorUtils {
                     else {
                         // A link left here (by this archive or before) is replaced, never written through.
                         if (FileUtils.isSymlink(file)) file.delete();
+                        writing = true;
                         try (BufferedOutputStream outStream = new BufferedOutputStream(new FileOutputStream(file), StreamUtils.BUFFER_SIZE)) {
-                            StreamUtils.copyOrThrow(tar, outStream);
+                            byte[] buffer = new byte[StreamUtils.BUFFER_SIZE];
+                            while (true) {
+                                writing = false;
+                                int read = tar.read(buffer);
+                                writing = true;
+                                if (read == -1) break;
+                                outStream.write(buffer, 0, read);
+                            }
                         }
+                        writing = false;
                     }
                 }
 
@@ -255,8 +284,10 @@ public abstract class TarCompressorUtils {
             return true;
         }
         catch (IOException | RuntimeException e) {
-            return fail(current != null ? "Failed while writing " + current + ": " + ErrorReport.describe(e)
-                                        : "The archive could not be read (damaged or not a ." + (type == Type.XZ ? "tar.xz" : "tzst") + " file): " + ErrorReport.describe(e));
+            if (current == null)
+                return fail(NOT_THIS_FORMAT + " (damaged or not a ." + (type == Type.XZ ? "tar.xz" : "tzst") + " file): " + ErrorReport.describe(e));
+            return fail(writing ? "Failed while writing " + current + ": " + ErrorReport.describe(e)
+                                : DAMAGED + ": it broke off while unpacking " + current.getName() + " (" + ErrorReport.describe(e) + ")");
         }
     }
 
@@ -349,6 +380,8 @@ public abstract class TarCompressorUtils {
                 if (entry.isDirectory()) {
                     if (!file.isDirectory()) file.mkdirs();
                 } else {
+                    File parent = file.getParentFile();
+                    if (parent != null && !parent.isDirectory()) parent.mkdirs();
                     if (entry.isSymbolicLink()) {
                         FileUtils.symlink(entry.getLinkName(), file.getAbsolutePath());
                         guard.linkCreated();
