@@ -30,6 +30,7 @@ public final class LeftoverCleanup {
     private static final String TAG = "LeftoverCleanup";
     private static final String PREFS = "leftover_cleanup";
     private static boolean ranThisProcess = false;
+    private static final String TOLD_KEY = "problems_told";
 
     private LeftoverCleanup() {}
 
@@ -37,7 +38,8 @@ public final class LeftoverCleanup {
         final List<String> removed = new ArrayList<>();
         long freed;
         final List<String> recovered = new ArrayList<>();
-        final List<String> problems = new ArrayList<>();
+        // Each problem under a key naming the leftover and the reason, so the same one is told only once.
+        final java.util.LinkedHashMap<String, String> problems = new java.util.LinkedHashMap<>();
         final List<File> unfinished = new ArrayList<>();
         long unfinishedSize;
     }
@@ -60,7 +62,8 @@ public final class LeftoverCleanup {
             sweepDownloads(new File(context.getFilesDir(), "content_downloads"), report);
             findUnfinished(context, home, report);
         } catch (Exception e) {
-            report.problems.add("Checking for leftovers failed: " + ErrorReport.describe(e));
+            String why = ErrorReport.describe(e);
+            report.problems.put("check|" + why, "Checking for leftovers failed: " + why);
         }
         return report;
     }
@@ -90,13 +93,13 @@ public final class LeftoverCleanup {
                 String problem = ContainerManager.recoverStaging(dir, target);
                 if (problem == null) report.recovered.add(nameOf(target));
                 else if (!ContainerManager.isStagingInUse(name))
-                    report.problems.add(dir + " holds a finished container that could not be put in place: " + problem + " It was left as it is.");
+                    report.problems.put("recover|" + dir + "|" + problem, dir + " holds a finished container that could not be put in place: " + problem + " It was left as it is.");
                 continue;
             }
             File aside = ContainerManager.moveStagingAside(dir);
             if (aside != null) removeDir(aside, "an interrupted container creation or copy (" + name + ")", report);
             else if (dir.exists() && !ContainerManager.isStagingInUse(name))
-                report.problems.add("Could not move " + dir + " aside to remove it (left by an interrupted container creation or copy).");
+                report.problems.put("move|" + dir, "Could not move " + dir + " aside to remove it (left by an interrupted container creation or copy).");
         }
     }
 
@@ -130,7 +133,8 @@ public final class LeftoverCleanup {
             report.removed.add(what);
             report.freed += size;
         } else {
-            report.problems.add("Could not remove " + dir + ", left by " + what + ".");
+            // Keyed by the folder only: at the next start the same folder is "an interrupted cleanup", still the same one.
+            report.problems.put("remove|" + dir, "Could not remove " + dir + ", left by " + what + ".");
         }
     }
 
@@ -166,9 +170,22 @@ public final class LeftoverCleanup {
             }
         }
         if (activity.isFinishing() || activity.isDestroyed()) return;
-        if (!report.problems.isEmpty())
-            ErrorReport.show(activity, "Leftovers not cleaned up", String.join("\n\n", report.problems));
+        List<String> newProblems = notToldYet(app, report.problems);
+        if (!newProblems.isEmpty())
+            ErrorReport.show(activity, "Leftovers not cleaned up", String.join("\n\n", newProblems));
         if (!report.unfinished.isEmpty()) offerUnfinished(activity, app, report);
+    }
+
+    // A leftover that cannot be removed is told once for each reason, not at every start. The ones gone since are
+    // forgotten, so if one comes back it is told again.
+    private static List<String> notToldYet(Context app, java.util.Map<String, String> problems) {
+        SharedPreferences prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        java.util.Set<String> told = prefs.getStringSet(TOLD_KEY, java.util.Collections.emptySet());
+        List<String> fresh = new ArrayList<>();
+        for (java.util.Map.Entry<String, String> problem : problems.entrySet())
+            if (!told.contains(problem.getKey())) fresh.add(problem.getValue());
+        prefs.edit().putStringSet(TOLD_KEY, new java.util.HashSet<>(problems.keySet())).apply();
+        return fresh;
     }
 
     private static void offerUnfinished(Activity activity, Context app, Report report) {
@@ -182,25 +199,36 @@ public final class LeftoverCleanup {
             + "Delete " + (one ? "it" : "them") + " to free that space?");
         ((TextView) dialog.findViewById(R.id.BTConfirm)).setText("Delete");
         ((TextView) dialog.findViewById(R.id.BTCancel)).setText("Keep");
-        dialog.setOnConfirmCallback(() -> new Thread(() -> {
-            Report result = new Report();
-            for (File dir : report.unfinished) {
-                // Checked again: never delete a folder that has become a real container meanwhile.
-                if (new File(dir, ".container").exists()) continue;
-                removeDir(dir, dir.getName(), result);
-            }
-            activity.runOnUiThread(() -> {
-                if (!result.removed.isEmpty())
-                    AppUtils.showToast(app, "Deleted " + String.join(", ", result.removed) + ": " + StringUtils.formatBytes(result.freed) + " freed");
-                if (!result.problems.isEmpty() && !activity.isFinishing() && !activity.isDestroyed())
-                    ErrorReport.show(activity, "Could not delete everything", String.join("\n\n", result.problems));
-            });
-        }, TAG).start());
-        dialog.setOnCancelCallback(() -> {
-            SharedPreferences.Editor editor = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
-            for (File dir : report.unfinished) editor.putBoolean(keepKey(dir), true);
-            editor.apply();
+        // Any way of closing it other than Delete (Keep, Back, a tap outside) keeps them, and they are not offered again.
+        boolean[] deleting = {false};
+        dialog.setOnConfirmCallback(() -> {
+            deleting[0] = true;
+            new Thread(() -> {
+                Report result = new Report();
+                for (File dir : report.unfinished) {
+                    // Checked again: never delete a folder that has become a real container meanwhile.
+                    if (new File(dir, ".container").exists()) continue;
+                    removeDir(dir, dir.getName(), result);
+                }
+                // What could not be deleted was just told: it is kept as it is now, not offered at every start.
+                keep(app, report.unfinished);
+                activity.runOnUiThread(() -> {
+                    if (!result.removed.isEmpty())
+                        AppUtils.showToast(app, "Deleted " + String.join(", ", result.removed) + ": " + StringUtils.formatBytes(result.freed) + " freed");
+                    if (!result.problems.isEmpty() && !activity.isFinishing() && !activity.isDestroyed())
+                        ErrorReport.show(activity, "Could not delete everything", String.join("\n\n", result.problems.values()));
+                });
+            }, TAG).start();
+        });
+        dialog.setOnDismissListener(d -> {
+            if (!deleting[0]) keep(app, report.unfinished);
         });
         dialog.show();
+    }
+
+    private static void keep(Context app, List<File> dirs) {
+        SharedPreferences.Editor editor = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit();
+        for (File dir : dirs) if (dir.exists()) editor.putBoolean(keepKey(dir), true);
+        editor.apply();
     }
 }
