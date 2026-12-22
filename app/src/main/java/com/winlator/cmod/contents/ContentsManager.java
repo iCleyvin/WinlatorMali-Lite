@@ -139,6 +139,84 @@ public class ContentsManager {
         return slash > 0 ? rest.substring(0, slash) : rest;
     }
 
+    /**
+     * One catalog entry (contents.json) as a profile: address, name, the package's own name, type and build. Null
+     * when it has no address or is of a type this app cannot install. The Wine downloader reads its entries with this
+     * too, so both screens take a catalog entry for the same thing.
+     */
+    public static ContentProfile readCatalogEntry(JSONObject object, int index) {
+        String url = object.optString("remoteUrl", "");
+        if (url.isEmpty()) return null;
+
+        ContentProfile remoteProfile = new ContentProfile();
+        remoteProfile.remoteUrl = url;
+
+        String verName = object.optString("verName", object.optString("versionName", object.optString("name", "")));
+        if (verName.isEmpty() || verName.equalsIgnoreCase("null")) {
+            try {
+                String filename = new File(new java.net.URL(url).getPath()).getName();
+                verName = filename.replace(".wcp", "").replace(".tzst", "").replace(".tar.xz", "").replace(".txz", "");
+            } catch (Exception e) {
+                verName = "Component-" + index;
+            }
+        }
+        remoteProfile.verName = verName;
+        // Banner's catalog shows "Proton-10.0-4-arm64ec (v20)" and gives the package's own name apart.
+        if (object.has("verName") && object.has("versionName"))
+            remoteProfile.packageVerName = object.optString("versionName", null);
+
+        String typeStr = object.optString("type", "").trim();
+        ContentProfile.ContentType explicitType = ContentProfile.ContentType.getTypeByName(typeStr);
+
+        if (explicitType == ContentProfile.ContentType.CONTENT_TYPE_WINE && verName.toLowerCase().contains("proton")) {
+            // StevenMX lists proton-10-arm64ec as type "Wine".
+            remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_PROTON;
+        } else if (explicitType != null) {
+            remoteProfile.type = explicitType;
+        } else {
+            String lowerAll = (typeStr + " " + verName + " " + url).toLowerCase();
+
+            if (lowerAll.contains("d7vk")) {
+                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_D7VK;
+            } else if (lowerAll.contains("vkd3d") || lowerAll.contains("d3d12")) {
+                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_VKD3D;
+            } else if (lowerAll.contains("dxvk") || lowerAll.contains("d8vk") || lowerAll.contains("d9vk") || lowerAll.contains("d3d9") || lowerAll.contains("d3d11") || lowerAll.contains("dxgi")) {
+                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_DXVK;
+            } else if (lowerAll.contains("fexcore") || lowerAll.contains("fex-core") || lowerAll.contains("wow64fex")) {
+                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_FEXCORE;
+            } else if (lowerAll.contains("wowbox64") || lowerAll.contains("wow-box64")) {
+                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_WOWBOX64;
+            } else if (lowerAll.contains("box64") && !lowerAll.contains("fex")) {
+                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_BOX64;
+            } else if (lowerAll.contains("fex-") || lowerAll.contains("_fex") || lowerAll.contains("-fex") || lowerAll.contains("/fex")) {
+                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_FEXCORE;
+            } else if (typeStr.equalsIgnoreCase("Proton") || lowerAll.contains("proton") || lowerAll.contains("wine-ge") || lowerAll.contains("winege")) {
+                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_PROTON;
+            } else if (typeStr.equalsIgnoreCase("Wine") || lowerAll.contains("wine")) {
+                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_WINE;
+            } else {
+                // A type this app can't install (e.g. Banner's "Turnip" GPU driver zips such as
+                // Rutabaga) used to fall back to Wine and show up in the Wine list. Skip it.
+                return null;
+            }
+        }
+
+        int verCode = 0;
+        if (object.has("verCode")) {
+            try {
+                verCode = object.getInt("verCode");
+            } catch (Exception e) {
+                try {
+                    verCode = Integer.parseInt(object.getString("verCode").trim());
+                } catch (Exception ignored) {}
+            }
+        } else if (object.has("versionCode")) {
+            verCode = object.optInt("versionCode", 0);
+        }
+        remoteProfile.verCode = verCode;
+        return remoteProfile;
+    }
+
     /** Reads a catalog (null clears it); returns why it could not be read, or null. */
     public synchronized String setRemoteProfiles(String json) {
         String problem = null;
@@ -150,75 +228,9 @@ public class ContentsManager {
                 for (int i = 0; i < content.length(); i++) {
                     try {
                         JSONObject object = content.getJSONObject(i);
-                        String url = object.optString("remoteUrl", "");
-                        if (url.isEmpty()) continue;
-
-                        ContentProfile remoteProfile = new ContentProfile();
-                        remoteProfile.remoteUrl = url;
-
-                        String verName = object.optString("verName", object.optString("versionName", object.optString("name", "")));
-                        if (verName.isEmpty() || verName.equalsIgnoreCase("null")) {
-                            try {
-                                String filename = new File(new java.net.URL(url).getPath()).getName();
-                                verName = filename.replace(".wcp", "").replace(".tzst", "").replace(".tar.xz", "").replace(".txz", "");
-                            } catch (Exception e) {
-                                verName = "Component-" + i;
-                            }
-                        }
-                        remoteProfile.verName = verName;
-                        // Banner's catalog shows "Proton-10.0-4-arm64ec (v20)" and gives the package's own name apart.
-                        if (object.has("verName") && object.has("versionName"))
-                            remoteProfile.packageVerName = object.optString("versionName", null);
-
-                        String typeStr = object.optString("type", "").trim();
-                        ContentProfile.ContentType explicitType = ContentProfile.ContentType.getTypeByName(typeStr);
-
-                        if (explicitType == ContentProfile.ContentType.CONTENT_TYPE_WINE && verName.toLowerCase().contains("proton")) {
-                            // StevenMX lists proton-10-arm64ec as type "Wine".
-                            remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_PROTON;
-                        } else if (explicitType != null) {
-                            remoteProfile.type = explicitType;
-                        } else {
-                            String lowerAll = (typeStr + " " + verName + " " + url).toLowerCase();
-
-                            if (lowerAll.contains("d7vk")) {
-                                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_D7VK;
-                            } else if (lowerAll.contains("vkd3d") || lowerAll.contains("d3d12")) {
-                                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_VKD3D;
-                            } else if (lowerAll.contains("dxvk") || lowerAll.contains("d8vk") || lowerAll.contains("d9vk") || lowerAll.contains("d3d9") || lowerAll.contains("d3d11") || lowerAll.contains("dxgi")) {
-                                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_DXVK;
-                            } else if (lowerAll.contains("fexcore") || lowerAll.contains("fex-core") || lowerAll.contains("wow64fex")) {
-                                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_FEXCORE;
-                            } else if (lowerAll.contains("wowbox64") || lowerAll.contains("wow-box64")) {
-                                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_WOWBOX64;
-                            } else if (lowerAll.contains("box64") && !lowerAll.contains("fex")) {
-                                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_BOX64;
-                            } else if (lowerAll.contains("fex-") || lowerAll.contains("_fex") || lowerAll.contains("-fex") || lowerAll.contains("/fex")) {
-                                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_FEXCORE;
-                            } else if (typeStr.equalsIgnoreCase("Proton") || lowerAll.contains("proton") || lowerAll.contains("wine-ge") || lowerAll.contains("winege")) {
-                                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_PROTON;
-                            } else if (typeStr.equalsIgnoreCase("Wine") || lowerAll.contains("wine")) {
-                                remoteProfile.type = ContentProfile.ContentType.CONTENT_TYPE_WINE;
-                            } else {
-                                // A type this app can't install (e.g. Banner's "Turnip" GPU driver zips such as
-                                // Rutabaga) used to fall back to Wine and show up in the Wine list. Skip it.
-                                continue;
-                            }
-                        }
-
-                        int verCode = 0;
-                        if (object.has("verCode")) {
-                            try {
-                                verCode = object.getInt("verCode");
-                            } catch (Exception e) {
-                                try {
-                                    verCode = Integer.parseInt(object.getString("verCode").trim());
-                                } catch (Exception ignored) {}
-                            }
-                        } else if (object.has("versionCode")) {
-                            verCode = object.optInt("versionCode", 0);
-                        }
-                        remoteProfile.verCode = verCode;
+                        ContentProfile remoteProfile = readCatalogEntry(object, i);
+                        if (remoteProfile == null) continue;
+                        String url = remoteProfile.remoteUrl;
                         // Check explicit date fields in JSON
                         long releaseDate = 0L;
                         String dateStr = object.optString("date", object.optString("releaseDate", object.optString("uploadedAt", "")));
@@ -1010,6 +1022,9 @@ public class ContentsManager {
         if (fileList != null) {
             for (File file : fileList) {
                 if (!file.isDirectory()) continue;
+                // An empty folder is no content (syncContents removes those left by older versions).
+                String[] inside = file.list();
+                if (inside != null && inside.length == 0) continue;
                 File proFile = new File(file, PROFILE_NAME);
                 ContentProfile profile = null;
                 if (proFile.exists() && proFile.isFile()) {

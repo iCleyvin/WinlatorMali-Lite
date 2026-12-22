@@ -56,6 +56,8 @@ public class WineDownloader {
         public String runtimeUrl;
         public String targetVersionName;
         public String description;
+        // The entry as Contents reads it (type, the package's own name, build), to tell whether it is installed.
+        public ContentProfile catalogEntry;
 
         public CloudWineOption(String title, String targetVersionName, String runtimeUrl, String description) {
             this.title = title;
@@ -243,6 +245,8 @@ public class WineDownloader {
                 Executors.newSingleThreadExecutor().execute(() -> {
                     List<CloudWineOption> wineItems = fetchRemoteWineList(fetchUrl);
                     String fetchProblem = fetchError.get();
+                    // Read here, off the screen's thread: it walks every installed runtime's folder.
+                    List<ContentProfile> installedRuntimes = installedRuntimes(activity);
                     activity.runOnUiThread(() -> {
                         pbLoading.setVisibility(View.GONE);
                         if (wineItems.isEmpty()) {
@@ -253,8 +257,7 @@ public class WineDownloader {
                         } else {
                             tvEmptyList.setVisibility(View.GONE);
                             lvWineList.setVisibility(View.VISIBLE);
-                            List<String> currentInstalled = getInstalledWineVersions(activity);
-                            WinePackageAdapter adapter = new WinePackageAdapter(activity, wineItems, currentInstalled, (option) -> {
+                            WinePackageAdapter adapter = new WinePackageAdapter(activity, wineItems, installedRuntimes, (option) -> {
                                 startDownload(activity, option, dialog, llProgress, tvProgressTitle, pbDownload, tvProgressStatus, tvProgressPercent, onInstalledCallback);
                             });
                             lvWineList.setAdapter(adapter);
@@ -449,7 +452,9 @@ public class WineDownloader {
                     if (isWineOrProton) {
                         String cleanTitle = verName;
                         String cleanDesc = desc.isEmpty() ? (lowerName.contains("proton") ? "Proton Compatibility Runtime" : "Wine Runtime Package") : desc;
-                        list.add(new CloudWineOption(cleanTitle, verName, remoteUrl, cleanDesc));
+                        CloudWineOption option = new CloudWineOption(cleanTitle, verName, remoteUrl, cleanDesc);
+                        option.catalogEntry = ContentsManager.readCatalogEntry(obj, i);
+                        list.add(option);
                     }
                 }
             } else {
@@ -540,34 +545,18 @@ public class WineDownloader {
 
     // Wine Packages Adapter
     private static class WinePackageAdapter extends ArrayAdapter<CloudWineOption> {
-        // Installed names in lower case, with the typed names of Contents folders: a catalog entry is installed only
-        // when its own name is one of them, exactly ("proton-9.0" must not pass for "proton-9.0-arm64ec").
-        private final java.util.Set<String> installedVersions;
+        // The Wine and Proton runtimes installed (Contents folders and imagefs/opt), as Contents lists them.
+        private final List<ContentProfile> installedRuntimes;
         private final CuratedCallback onAction;
 
         public interface CuratedCallback {
             void call(CloudWineOption item);
         }
 
-        public WinePackageAdapter(Context context, List<CloudWineOption> items, List<String> installedVersions, CuratedCallback onAction) {
+        public WinePackageAdapter(Context context, List<CloudWineOption> items, List<ContentProfile> installedRuntimes, CuratedCallback onAction) {
             super(context, 0, items);
-            this.installedVersions = withTypedNames(context, installedVersions);
+            this.installedRuntimes = installedRuntimes;
             this.onAction = onAction;
-        }
-
-        // A package installed into Contents keeps its folder as "<version>-<build>" ("9.0-arm64ec-0"), while the
-        // catalog calls it "proton-9.0-arm64ec": its typed name is added so the two meet.
-        private static java.util.Set<String> withTypedNames(Context context, List<String> installed) {
-            java.util.Set<String> names = new java.util.HashSet<>();
-            for (String name : installed) names.add(name.toLowerCase(Locale.ROOT));
-            for (ContentProfile.ContentType type : new ContentProfile.ContentType[]{ContentProfile.ContentType.CONTENT_TYPE_PROTON, ContentProfile.ContentType.CONTENT_TYPE_WINE}) {
-                String prefix = type == ContentProfile.ContentType.CONTENT_TYPE_PROTON ? "proton-" : "wine-";
-                for (String name : installed) {
-                    if (name.startsWith(prefix) || !new File(ContentsManager.getContentTypeDir(context, type), name).isDirectory()) continue;
-                    names.add((prefix + name.replaceFirst("-\\d+$", "")).toLowerCase(Locale.ROOT));
-                }
-            }
-            return names;
         }
 
         @Override
@@ -590,13 +579,10 @@ public class WineDownloader {
 
             // A download from this very address whose folder is still there is installed, whatever the names say.
             boolean isInstalled = ContentsManager.installedFrom(getContext(), item.runtimeUrl) != null;
-            // Else by name, without case and exactly; a name that says what it is ("GE-Proton10-34") also as the
-            // folder a tarball of it is installed into ("proton-ge-proton10-34").
-            if (!isInstalled) {
-                String target = item.targetVersionName.toLowerCase(Locale.ROOT);
-                isInstalled = installedVersions.contains(target) || ((target.contains("proton") || target.contains("wine"))
-                    && installedVersions.contains(ContentsManager.wineFolderName(target)));
-            }
+            // Else the same name and build as Contents decides it ("Proton-10.0-4-arm64ec (v20)" is the installed
+            // 10.0-4-arm64ec build 20, installed before this app kept addresses or from a file; "proton-9.0" is not
+            // "proton-9.0-arm64ec").
+            if (!isInstalled) isInstalled = isInstalledRuntime(item.catalogEntry, installedRuntimes);
 
             if (isInstalled) {
                 btAction.setText("Installed");
@@ -614,6 +600,21 @@ public class WineDownloader {
             btDelete.setVisibility(View.GONE);
             return convertView;
         }
+    }
+
+    static boolean isInstalledRuntime(ContentProfile catalogEntry, List<ContentProfile> installedRuntimes) {
+        if (catalogEntry == null) return false;
+        for (ContentProfile local : installedRuntimes)
+            if (ContentIdentity.isSame(local, catalogEntry)) return true;
+        return false;
+    }
+
+    // The installed Wine and Proton runtimes, as Contents lists them.
+    private static List<ContentProfile> installedRuntimes(Context context) {
+        ContentsManager manager = new ContentsManager(context);
+        List<ContentProfile> installed = new ArrayList<>(manager.getInstalledProfiles(ContentProfile.ContentType.CONTENT_TYPE_WINE));
+        installed.addAll(manager.getInstalledProfiles(ContentProfile.ContentType.CONTENT_TYPE_PROTON));
+        return installed;
     }
 
     // Installed List Adapter
