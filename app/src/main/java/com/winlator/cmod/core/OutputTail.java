@@ -7,6 +7,7 @@ public final class OutputTail {
     private int next, count;
     private String lastLine;
     private int repeats;
+    private int openReaders;
 
     public OutputTail(int maxLines) {
         lines = new String[maxLines];
@@ -26,6 +27,38 @@ public final class OutputTail {
         lines[next] = line;
         next = (next + 1) % lines.length;
         if (count < lines.length) count++;
+    }
+
+    /** A reader of the program's output is about to start; it calls readerDone() when its stream ends. */
+    public synchronized void readerStarted() {
+        openReaders++;
+    }
+
+    public synchronized void readerDone() {
+        if (openReaders > 0) openReaders--;
+        notifyAll();
+    }
+
+    /**
+     * The program has ended, but its readers may not have taken in its last lines yet: the end of a process and the
+     * reading of what it printed race (a quick death often won, and the player read "it printed no messages").
+     * Waits until every reader has reached the end of its stream, at most {@code timeoutMs} (a child still holding
+     * the output, as wineserver can, keeps it open); returns whether they all had.
+     */
+    public synchronized boolean awaitReaders(long timeoutMs) {
+        long end = System.currentTimeMillis() + timeoutMs;
+        while (openReaders > 0) {
+            long left = end - System.currentTimeMillis();
+            if (left <= 0) return false;
+            try {
+                wait(left);
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return true;
     }
 
     public synchronized boolean isEmpty() {

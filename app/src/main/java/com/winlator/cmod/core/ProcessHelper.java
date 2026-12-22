@@ -195,6 +195,7 @@ public abstract class ProcessHelper {
 
     /** Keeps the last lines only; a blocked read costs nothing while the program prints nothing. */
     private static void createTailThread(final InputStream inputStream, final OutputTail tail) {
+        tail.readerStarted();
         Thread thread = new Thread(() -> {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream))) {
                 String line;
@@ -203,6 +204,9 @@ public abstract class ProcessHelper {
             catch (IOException e) {
                 // The pipe closes when the program ends; nothing is lost that the tail needs.
             }
+            finally {
+                tail.readerDone();
+            }
         }, "GuestOutputTail");
         thread.setDaemon(true);
         thread.setPriority(Thread.MIN_PRIORITY);
@@ -210,6 +214,7 @@ public abstract class ProcessHelper {
     }
 
     private static void createDebugThread(final InputStream inputStream, final OutputTail tail) {
+        if (tail != null) tail.readerStarted();
         Executors.newSingleThreadExecutor().execute(() -> {
             try (BufferedReader reader = new BufferedReader(new InputStreamReader(inputStream))) {
                 String line;
@@ -225,6 +230,9 @@ public abstract class ProcessHelper {
             }
             catch (IOException e) {
                 Log.e("ProcessHelper", "Error in debug thread", e);
+            }
+            finally {
+                if (tail != null) tail.readerDone();
             }
         });
     }

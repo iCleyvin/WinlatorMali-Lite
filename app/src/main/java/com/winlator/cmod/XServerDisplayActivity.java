@@ -977,6 +977,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             detail = getString(R.string.error_exit_status, describeExitStatus(status));
         }
         else return;
+        // The program's last lines may still be on their way to the tail: let them in before saying what it printed.
+        com.winlator.cmod.core.OutputTail tail = guestProgramLauncherComponent != null ? guestProgramLauncherComponent.getOutputTail() : null;
+        if (tail != null) tail.awaitReaders(2000);
         com.winlator.cmod.core.ErrorReport.saveForNextStart(this, title, detail + "\n\n" + lastOutput());
     }
 
