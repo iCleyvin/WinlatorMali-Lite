@@ -258,8 +258,14 @@ public class ContainersFragment extends Fragment {
                 chipBg.setColor((accent & 0x00FFFFFF) | (0x40 << 24));
                 holder.archChip.setBackground(chipBg);
                 holder.archChip.setTextColor(androidx.core.graphics.ColorUtils.blendARGB(accent, onSurface, 0.5f));
-                boolean proton = new java.io.File(context.getFilesDir(), "contents/proton/" + wine).exists();
-                String version = wine.replaceAll("-\\d+$", "").replaceAll("(?i)-?(arm64ec|x86_64)", "");
+                // A Proton from Contents is its folder in contents/proton ("10.0-4-arm64ec-20"); one in imagefs/opt is
+                // named for what it is ("proton-ge-proton10-34"), as WineInfo reads it.
+                boolean inProton = !wine.isEmpty() && new java.io.File(context.getFilesDir(), "contents/proton/" + wine).isDirectory();
+                boolean inWine = !wine.isEmpty() && new java.io.File(context.getFilesDir(), "contents/wine/" + wine).isDirectory();
+                boolean proton = inProton || (!inWine && wine.toLowerCase(java.util.Locale.ROOT).startsWith("proton"));
+                // Only a Contents folder ends in its build number ("-20"); an opt name's last number is its version.
+                String version = (inProton || inWine ? wine.replaceAll("-\\d+$", "") : wine)
+                    .replaceAll("(?i)-?(arm64ec|x86_64)", "").replaceFirst("(?i)^(proton|wine)-", "");
                 String sub = wine.isEmpty() ? "" : (proton ? "Proton " : "Wine ") + version;
                 String screen = item.getScreenSize();
                 if (screen != null && !screen.isEmpty()) sub += (sub.isEmpty() ? "" : " · ") + screen;
