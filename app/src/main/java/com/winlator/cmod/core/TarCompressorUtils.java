@@ -58,8 +58,8 @@ public abstract class TarCompressorUtils {
     }
 
     // Winlator Mali Lite: an archive (a downloaded .wcp, a driver, a backup) only writes inside its destination. A name
-    // with ".." or an absolute path, or a file written through a link that leads out of the destination, stops the
-    // extraction with the entry named, before anything is written there.
+    // with "..", or a file written through a link that leads out of the destination, stops the extraction with the
+    // entry named, before anything is written there. A name starting with "/" is taken under the destination.
     private static final class Guard {
         private final File destination;
         private String base;

@@ -44,13 +44,15 @@ public final class PathSafety {
     }
 
     /**
-     * Why an archive entry's name cannot be extracted under its destination (absolute, or with a ".." step), or null.
-     * Only the name is checked here; links already on disk are checked with isInside when the entry is written.
+     * Why an archive entry's name cannot be extracted under its destination (a ".." step, a drive), or null. As tar
+     * without -P does, a name starting with "/" ("/usr/lib/x") is taken under the destination (new File(dest, name)
+     * does just that). Only the name is checked here; links already on disk are checked with isInside when the entry
+     * is written.
      */
     public static String checkEntryName(String entryName) {
         if (entryName == null || entryName.isEmpty()) return "an entry has no name";
         String name = entryName.replace('\\', '/');
-        if (name.startsWith("/")) return "\"" + printable(entryName) + "\" is an absolute path";
+        while (name.startsWith("/")) name = name.substring(1);
         if (name.length() > 1 && name.charAt(1) == ':') return "\"" + printable(entryName) + "\" is a drive path";
         for (String step : name.split("/"))
             if (step.equals("..")) return "\"" + printable(entryName) + "\" climbs out of the folder with \"..\"";
