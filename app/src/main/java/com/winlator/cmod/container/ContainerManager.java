@@ -136,8 +136,66 @@ public class ContainerManager {
         });
     }
 
+    // Winlator Mali Lite: a container is built in ".creating-xuser-<id>" and only renamed to "xuser-<id>" once it is
+    // complete, settings file included. A creation cut short (the app closed, the phone died) leaves only a staging
+    // folder, which the next start removes (StartupCleanup), and never a half-made container in the list.
+    public static final String STAGING_PREFIX = ".creating-";
+    // Staging folders being written by this process, which the cleanup must not touch.
+    private static final java.util.Set<String> stagingInUse = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+
+    public static boolean isStagingInUse(String name) {
+        return stagingInUse.contains(name);
+    }
+
+    public File getHomeDir() {
+        return homeDir;
+    }
+
+    private String freeSpaceNote() {
+        return " (free space: " + com.winlator.cmod.core.StringUtils.formatBytes(homeDir.getUsableSpace()) + ")";
+    }
+
+    private File beginStaging(int id) {
+        File stagingDir = new File(homeDir, STAGING_PREFIX + ImageFs.USER + "-" + id);
+        stagingInUse.add(stagingDir.getName());
+        if (stagingDir.exists()) FileUtils.delete(stagingDir);
+        if (!stagingDir.mkdirs()) {
+            lastError = "Could not create the folder " + stagingDir + freeSpaceNote();
+            return null;
+        }
+        return stagingDir;
+    }
+
+    // Writes the settings file in the staging folder, then moves the folder into place in one step.
+    private boolean finishStaging(Container container, File stagingDir, File containerDir) {
+        container.saveData();
+        File config = container.getConfigFile();
+        if (!config.isFile() || config.length() == 0) {
+            lastError = "Could not write the container's settings file " + config + freeSpaceNote();
+            return false;
+        }
+        if (containerDir.exists()) {
+            lastError = containerDir + " already exists, so the new container was not put there.";
+            return false;
+        }
+        if (!stagingDir.renameTo(containerDir)) {
+            lastError = "Could not move " + stagingDir + " to " + containerDir;
+            return false;
+        }
+        container.setRootDir(containerDir);
+        return true;
+    }
+
+    private void endStaging(File stagingDir) {
+        if (stagingDir == null) return;
+        if (stagingDir.exists() && !FileUtils.delete(stagingDir))
+            Log.e("ContainerManager", "Could not remove " + stagingDir + "; it is removed at the next start");
+        stagingInUse.remove(stagingDir.getName());
+    }
+
     private Container createContainer(JSONObject data, ContentsManager contentsManager) {
         lastError = null;
+        File stagingDir = null;
         try {
             int id = getNextContainerId();
             data.put("id", id);
@@ -147,52 +205,60 @@ public class ContainerManager {
             }
 
             File containerDir = new File(homeDir, ImageFs.USER+"-"+id);
-            if (!containerDir.exists() && !containerDir.mkdirs()) {
-                lastError = "Could not create the folder " + containerDir + " (is the phone's storage full?)";
-                return null;
-            }
+            stagingDir = beginStaging(id);
+            if (stagingDir == null) return null;
 
             Container container = new Container(id, this);
-            container.setRootDir(containerDir);
+            container.setRootDir(stagingDir);
             container.loadData(data);
 
             container.setWineVersion(data.getString("wineVersion"));
 
-            if (!extractContainerPatternFile(container, container.getWineVersion(), contentsManager, containerDir, null)) {
-                FileUtils.delete(containerDir);
+            if (!extractContainerPatternFile(container, container.getWineVersion(), contentsManager, stagingDir, null)) {
                 return null;
             }
 
             // As in Bannerlator: run as administrator (UAC off), so installers and tools that check the elevation
             // token don't refuse to run; Wine leaves EnableLUA=1 in most prefixPacks.
-            try (com.winlator.cmod.core.WineRegistryEditor registryEditor = new com.winlator.cmod.core.WineRegistryEditor(new File(containerDir, ".wine/system.reg"))) {
+            try (com.winlator.cmod.core.WineRegistryEditor registryEditor = new com.winlator.cmod.core.WineRegistryEditor(new File(stagingDir, ".wine/system.reg"))) {
                 registryEditor.setCreateKeyIfNotExist(true);
                 registryEditor.setDwordValue("Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "EnableLUA", 0);
             }
 
-            container.saveData();
+            if (!finishStaging(container, stagingDir, containerDir)) return null;
             loadContainers();
             return container;
         } catch (Exception e) {
             Log.e("ContainerManager", "Could not create the container", e);
-            lastError = com.winlator.cmod.core.ErrorReport.describe(e);
+            lastError = com.winlator.cmod.core.ErrorReport.describe(e) + freeSpaceNote();
+        } finally {
+            endStaging(stagingDir);
         }
         return null;
     }
 
 
     private void duplicateContainer(Container srcContainer) {
-        int id = getNextContainerId();
+        lastError = null;
+        File stagingDir = null;
+        try {
+            int id = getNextContainerId();
+            File dstDir = new File(homeDir, ImageFs.USER + "-" + id);
+            stagingDir = beginStaging(id);
+            if (stagingDir == null) return;
 
-        File dstDir = new File(homeDir, ImageFs.USER + "-" + id);
-        if (!dstDir.exists() && !dstDir.mkdirs()) return;
-
-        // Use the refactored copy method that doesn't require a Context for File operations
-        if (!FileUtils.copy(srcContainer.getRootDir(), dstDir, file -> FileUtils.chmod(file, 0771))) {
-            FileUtils.delete(dstDir);
-            return;
+            if (!FileUtils.copy(srcContainer.getRootDir(), stagingDir, file -> FileUtils.chmod(file, 0771))) {
+                lastError = "Could not copy " + srcContainer.getRootDir() + " to " + stagingDir + freeSpaceNote();
+                return;
+            }
+            Container dstContainer = copySettings(srcContainer, id, stagingDir);
+            if (finishStaging(dstContainer, stagingDir, dstDir)) loadContainers();
+        } finally {
+            endStaging(stagingDir);
         }
+    }
 
+    private Container copySettings(Container srcContainer, int id, File dstDir) {
         Container dstContainer = new Container(id, this);
         dstContainer.setRootDir(dstDir);
         dstContainer.setName(srcContainer.getName() + " (" + context.getString(R.string._copy) + ")");
@@ -211,16 +277,16 @@ public class ContainerManager {
         dstContainer.setBox64Preset(srcContainer.getBox64Preset());
         dstContainer.setDesktopTheme(srcContainer.getDesktopTheme());
         dstContainer.setWineVersion(srcContainer.getWineVersion());
-        dstContainer.saveData();
-
-        loadContainers();
+        return dstContainer;
     }
 
 
     private void removeContainer(Container container) {
-        if (FileUtils.delete(container.getRootDir())) {
-            loadContainers();
-        }
+        lastError = null;
+        if (!FileUtils.delete(container.getRootDir()))
+            lastError = "Could not delete everything in " + container.getRootDir() + ": a file there is in use or cannot be removed. "
+                + "Close any game using it and try again.";
+        loadContainers();
     }
 
     public ArrayList<Shortcut> loadShortcuts() {
@@ -271,7 +337,10 @@ public class ContainerManager {
         int id = 1;
         while (true) {
             File file = new File(homeDir, ImageFs.USER + "-" + id);
-            if (!file.exists()) return id;
+            String stagingName = STAGING_PREFIX + ImageFs.USER + "-" + id;
+            // A staging folder with a settings file is a finished container still to be moved into place: keep its id.
+            boolean stagingTaken = isStagingInUse(stagingName) || new File(homeDir, stagingName + "/.container").exists();
+            if (!file.exists() && !stagingTaken) return id;
             
             // Check if it's a "ghost" directory (exists but no config)
             if (file.isDirectory()) {
@@ -281,7 +350,7 @@ public class ContainerManager {
                     File[] contents = file.listFiles();
                     if (contents == null || contents.length == 0) {
                         file.delete();
-                        return id;
+                        if (!stagingTaken) return id;
                     }
                 }
             }
@@ -457,7 +526,7 @@ public class ContainerManager {
             }
         }
         if (!result) lastError = "No usable Wine prefix for " + wineVersion + ". Tried:" + tried
-                + "\nReinstall this Wine version from Contents, or pick another one.";
+                + "\nReinstall this Wine version from Contents, or pick another one." + freeSpaceNote();
 
         if (result) {
             if (wineInfo.isArm64EC())

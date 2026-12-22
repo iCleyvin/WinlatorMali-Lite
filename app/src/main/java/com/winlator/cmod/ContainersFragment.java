@@ -308,6 +308,8 @@ public class ContainersFragment extends Fragment {
                             preloaderDialog.show(R.string.duplicating_container);
                             manager.duplicateContainerAsync(container, () -> {
                                 preloaderDialog.close();
+                                if (manager.getLastError() != null)
+                                    com.winlator.cmod.core.ErrorReport.show(getActivity(), "Container not duplicated", manager.getLastError());
                                 loadContainersList();
                             });
                         });
@@ -321,6 +323,8 @@ public class ContainersFragment extends Fragment {
                             }
                             manager.removeContainerAsync(container, () -> {
                                 preloaderDialog.close();
+                                if (manager.getLastError() != null)
+                                    com.winlator.cmod.core.ErrorReport.show(getActivity(), "Container not fully removed", manager.getLastError());
                                 loadContainersList();
                             });
                         });

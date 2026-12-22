@@ -127,6 +127,8 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             winlatorDir.mkdirs();
 
         if (containerManager == null) containerManager = new ContainerManager(this);
+        // What an interrupted container creation or download left behind: removed (or offered), and the player told.
+        com.winlator.cmod.container.LeftoverCleanup.run(this);
 
         Intent intent = getIntent();
         editInputControls = intent.getBooleanExtra("edit_input_controls", false);

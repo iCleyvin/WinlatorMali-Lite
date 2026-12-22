@@ -49,6 +49,8 @@ public abstract class FileUtils {
         File[] files = dir.listFiles();
         if (files != null) {
             for (File f : files) {
+                // A link is not followed: a Wine prefix links z: to "/", which would count the whole phone (and loop).
+                if (isSymlink(f)) continue;
                 if (f.isFile()) size += f.length();
                 else if (f.isDirectory()) size += getDirectorySize(f);
             }
