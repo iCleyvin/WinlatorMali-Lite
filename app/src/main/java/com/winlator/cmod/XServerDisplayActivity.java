@@ -3047,6 +3047,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private void applyGeneralPatches(Container container) {
         File rootDir = imageFs.getRootDir();
         extracted("container_pattern_common", TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "container_pattern_common.tzst", rootDir));
+        // The pattern brings its old wfm.exe and winhandler.exe over the app's: without their marks the app's are put back.
+        File windowsDir = new File(container.getRootDir(), ".wine/drive_c/windows");
+        for (String marker : new String[]{".libcdio_version", ".wfm_version", ".winhandler_version"}) new File(windowsDir, marker).delete();
         extracted("PulseAudio", TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "pulseaudio.tzst", new File(getFilesDir(), "pulseaudio")));
         WineUtils.applySystemTweaks(this, wineInfo);
         container.putExtra("graphicsDriver", null);
