@@ -322,11 +322,10 @@ public abstract class FileUtils {
         return copy.failed;
     }
 
-    // Far above anything copied this way (a component's folders hold tens of files; a whole Proton layer would be
-    // some 10,000 files and 2 GB); a package made to multiply itself through links stops here, said, before it fills
-    // the phone. Not final so the tests can lower them.
+    // Far above anything copied this way (a component's folders hold tens of files and tens of MB); a package made to
+    // multiply itself through links stops here, said, before it fills the phone. Not final so the tests can lower them.
     static long maxUntrustedEntries = 50_000;
-    static long maxUntrustedBytes = 8L << 30;
+    static long maxUntrustedBytes = 1L << 30;
 
     private static final class UntrustedCopy {
         final File srcRoot, dstRoot;
