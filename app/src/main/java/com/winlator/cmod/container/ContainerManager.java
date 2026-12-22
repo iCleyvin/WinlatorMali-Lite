@@ -338,7 +338,8 @@ public class ContainerManager {
             int id = idOf(stagingDir);
             File dstDir = new File(homeDir, ImageFs.USER + "-" + id);
 
-            String problem = FileUtils.copyOrWhy(srcContainer.getRootDir(), stagingDir, file -> FileUtils.chmod(file, 0771));
+            String problem = FileUtils.copyOrWhy(srcContainer.getRootDir(), stagingDir, file -> FileUtils.chmod(file, 0771),
+                file -> isSessionState(srcContainer.getRootDir(), file));
             if (problem != null) {
                 lastError = "Could not copy \"" + srcContainer.getName() + "\": " + problem + (problem.contains(" free)") ? "" : freeSpaceNote());
                 return;
@@ -352,6 +353,14 @@ public class ContainerManager {
         } finally {
             endStaging(stagingDir);
         }
+    }
+
+    /**
+     * What a container holds only while a session runs: Wine's server folder (its socket and lock), which a session
+     * that Android killed leaves behind. A copy of the container does not take it; the next session makes its own.
+     */
+    static boolean isSessionState(File containerRoot, File file) {
+        return file.equals(new File(containerRoot, ".wine/.wineserver"));
     }
 
     /**

@@ -217,13 +217,22 @@ public abstract class FileUtils {
      * when everything was. A folder copy still goes on past a failed file, so as much as possible is copied.
      */
     public static String copyOrWhy(File srcFile, File dstFile, Callback<File> callback) {
+        return copyOrWhy(srcFile, dstFile, callback, null);
+    }
+
+    /** As copyOrWhy, leaving out (with all they hold) the files and folders {@code leaveOut} accepts. */
+    public static String copyOrWhy(File srcFile, File dstFile, Callback<File> callback, java.io.FileFilter leaveOut) {
         String[] firstError = {null};
-        copyInto(srcFile, dstFile, callback, firstError);
+        copyInto(srcFile, dstFile, callback, leaveOut, firstError);
         return firstError[0];
     }
 
-    private static void copyInto(File srcFile, File dstFile, Callback<File> callback, String[] firstError) {
+    private static void copyInto(File srcFile, File dstFile, Callback<File> callback, java.io.FileFilter leaveOut, String[] firstError) {
         if (isSymlink(srcFile)) return;
+        if (leaveOut != null && leaveOut.accept(srcFile)) {
+            Log.i(TAG, srcFile + ": left out of the copy");
+            return;
+        }
         if (srcFile.isDirectory()) {
             if (isSymlink(dstFile)) dstFile.delete();
             if (!dstFile.isDirectory() && !dstFile.mkdirs()) {
@@ -237,12 +246,18 @@ public abstract class FileUtils {
                 noteError(firstError, srcFile + ": its contents could not be read");
                 return;
             }
-            for (String filename : filenames) copyInto(new File(srcFile, filename), new File(dstFile, filename), callback, firstError);
+            for (String filename : filenames) copyInto(new File(srcFile, filename), new File(dstFile, filename), callback, leaveOut, firstError);
             return;
         }
         File parent = dstFile.getParentFile();
         if (!srcFile.exists()) {
             noteError(firstError, srcFile + ": not found");
+            return;
+        }
+        // A socket, a FIFO or a device is not data to copy (a session's wineserver socket, left when Android killed the
+        // app, aborted a duplicate; opening a FIFO would wait forever): left out, not a failure.
+        if (!srcFile.isFile()) {
+            Log.i(TAG, srcFile + ": not a regular file, left out of the copy");
             return;
         }
         if (parent != null && !parent.exists() && !parent.mkdirs()) {

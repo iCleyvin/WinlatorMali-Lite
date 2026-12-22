@@ -608,6 +608,9 @@ public class GameSaveBackup {
             String name = parentPath + "/" + file.getName();
             if (file.isDirectory()) {
                 zipDirectory(file, name, zos, written);
+            } else if (!file.isFile()) {
+                // A socket, a FIFO or a device is not a save (reading a FIFO would wait forever): left out.
+                android.util.Log.i("GameSaveBackup", file + ": not a regular file, left out of the backup");
             } else if (written.add(name)) {
                 ZipEntry entry = new ZipEntry(name);
                 entry.setTime(file.lastModified());
