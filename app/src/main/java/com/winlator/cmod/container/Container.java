@@ -474,48 +474,53 @@ public class Container {
     /** Writes .container through a temporary file (never left half written); returns why it failed, or null. */
     public String writeData() {
         try {
-            JSONObject data = new JSONObject();
-            data.put("id", id);
-            data.put("name", name);
-            data.put("screenSize", screenSize);
-            data.put("envVars", envVars);
-            data.put("cpuList", cpuList);
-            data.put("cpuListWoW64", cpuListWoW64);
-            data.put("graphicsDriver", graphicsDriver);
-            data.put("graphicsDriverConfig", graphicsDriverConfig);
-            data.put("emulator", emulator);
-            data.put("dxwrapper", dxwrapper);
-            if (!dxwrapperConfig.isEmpty()) data.put("dxwrapperConfig", dxwrapperConfig);
-            data.put("audioDriver", audioDriver);
-            data.put("wincomponents", wincomponents);
-            data.put("drives", drives);
-            data.put("showFPS", showFPS);
-            data.put("fullscreenStretched", fullscreenStretched);
-            data.put("inputType", inputType);
-            data.put("startupSelection", startupSelection);
-            data.put("box64Version", box64Version);
-            data.put("fexcorePreset", fexcorePreset);
-            data.put("fexcoreVersion", fexcoreVersion);
-            data.put("box64Preset", box64Preset);
-            data.put("ramBoosterEnabled", ramBoosterEnabled);
-            data.put("ramBoosterToastEnabled", ramBoosterToastEnabled);
-            data.put("ramBoosterProfile", ramBoosterProfile);
-            data.put("ramBoosterCrisisThreshold", ramBoosterCrisisThreshold);
-            data.put("ramBoosterPreCrisisThreshold", ramBoosterPreCrisisThreshold);
-            data.put("ramBoosterCrisisIntensity", ramBoosterCrisisIntensity);
-            data.put("ramBoosterPreCrisisIntensity", ramBoosterPreCrisisIntensity);
-            data.put("desktopTheme", desktopTheme);
-            data.put("extraData", extraData);
-            data.put("midiSoundFont", midiSoundFont);
-            data.put("lc_all", lc_all);
-            data.put("exclusiveXInput", exclusiveXInput);
-        data.put("emulationMode", emulationMode.name());
-        if (!WineInfo.isMainWineVersion(wineVersion)) data.put("wineVersion", wineVersion);
-            return FileUtils.writeStringAtomically(getConfigFile(), data.toString());
+            return FileUtils.writeStringAtomically(getConfigFile(), toJSON().toString());
         }
         catch (JSONException e) {
             return "The settings could not be encoded: " + com.winlator.cmod.core.ErrorReport.describe(e);
         }
+    }
+
+    /** Everything .container holds. A duplicate is made from it, so a setting added here is copied as well. */
+    public JSONObject toJSON() throws JSONException {
+        JSONObject data = new JSONObject();
+        data.put("id", id);
+        data.put("name", name);
+        data.put("screenSize", screenSize);
+        data.put("envVars", envVars);
+        data.put("cpuList", cpuList);
+        data.put("cpuListWoW64", cpuListWoW64);
+        data.put("graphicsDriver", graphicsDriver);
+        data.put("graphicsDriverConfig", graphicsDriverConfig);
+        data.put("emulator", emulator);
+        data.put("dxwrapper", dxwrapper);
+        if (!dxwrapperConfig.isEmpty()) data.put("dxwrapperConfig", dxwrapperConfig);
+        data.put("audioDriver", audioDriver);
+        data.put("wincomponents", wincomponents);
+        data.put("drives", drives);
+        data.put("showFPS", showFPS);
+        data.put("fullscreenStretched", fullscreenStretched);
+        data.put("inputType", inputType);
+        data.put("startupSelection", startupSelection);
+        data.put("box64Version", box64Version);
+        data.put("fexcorePreset", fexcorePreset);
+        data.put("fexcoreVersion", fexcoreVersion);
+        data.put("box64Preset", box64Preset);
+        data.put("ramBoosterEnabled", ramBoosterEnabled);
+        data.put("ramBoosterToastEnabled", ramBoosterToastEnabled);
+        data.put("ramBoosterProfile", ramBoosterProfile);
+        data.put("ramBoosterCrisisThreshold", ramBoosterCrisisThreshold);
+        data.put("ramBoosterPreCrisisThreshold", ramBoosterPreCrisisThreshold);
+        data.put("ramBoosterCrisisIntensity", ramBoosterCrisisIntensity);
+        data.put("ramBoosterPreCrisisIntensity", ramBoosterPreCrisisIntensity);
+        data.put("desktopTheme", desktopTheme);
+        data.put("extraData", extraData);
+        data.put("midiSoundFont", midiSoundFont);
+        data.put("lc_all", lc_all);
+        data.put("exclusiveXInput", exclusiveXInput);
+        data.put("emulationMode", emulationMode.name());
+        if (!WineInfo.isMainWineVersion(wineVersion)) data.put("wineVersion", wineVersion);
+        return data;
     }
 
 

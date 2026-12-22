@@ -343,34 +343,28 @@ public class ContainerManager {
                 lastError = "Could not copy \"" + srcContainer.getName() + "\": " + problem + (problem.contains(" free)") ? "" : freeSpaceNote());
                 return;
             }
-            Container dstContainer = copySettings(srcContainer, id, stagingDir);
+            Container dstContainer = new Container(id, this);
+            dstContainer.setRootDir(stagingDir);
+            dstContainer.loadData(copiedSettings(srcContainer, id, srcContainer.getName() + " (" + context.getString(R.string._copy) + ")"));
             if (finishStaging(dstContainer, stagingDir, dstDir)) loadContainers();
+        } catch (JSONException e) {
+            lastError = "Could not copy the settings of \"" + srcContainer.getName() + "\": " + com.winlator.cmod.core.ErrorReport.describe(e);
         } finally {
             endStaging(stagingDir);
         }
     }
 
-    private Container copySettings(Container srcContainer, int id, File dstDir) {
-        Container dstContainer = new Container(id, this);
-        dstContainer.setRootDir(dstDir);
-        dstContainer.setName(srcContainer.getName() + " (" + context.getString(R.string._copy) + ")");
-        dstContainer.setScreenSize(srcContainer.getScreenSize());
-        dstContainer.setEnvVars(srcContainer.getEnvVars());
-        dstContainer.setCPUList(srcContainer.getCPUList());
-        dstContainer.setCPUListWoW64(srcContainer.getCPUListWoW64());
-        dstContainer.setGraphicsDriver(srcContainer.getGraphicsDriver());
-        dstContainer.setDXWrapper(srcContainer.getDXWrapper());
-        dstContainer.setDXWrapperConfig(srcContainer.getDXWrapperConfig());
-        dstContainer.setAudioDriver(srcContainer.getAudioDriver());
-        dstContainer.setWinComponents(srcContainer.getWinComponents());
-        dstContainer.setDrives(srcContainer.getDrives());
-        dstContainer.setShowFPS(srcContainer.isShowFPS());
-        dstContainer.setStartupSelection(srcContainer.getStartupSelection());
-        dstContainer.setBox64Preset(srcContainer.getBox64Preset());
-        dstContainer.setFEXCorePreset(srcContainer.getFEXCorePreset());
-        dstContainer.setDesktopTheme(srcContainer.getDesktopTheme());
-        dstContainer.setWineVersion(srcContainer.getWineVersion());
-        return dstContainer;
+    /**
+     * A duplicate's settings: all of the original's, as its .container holds them (a setting added later is not left
+     * out), with only its own id and name. Nothing else in them names the container: its folder (xuser-N) is where it
+     * is put, and extraData's marks say what was set up in the prefix, which is copied whole. A deep copy, so the two
+     * containers never share one extraData object.
+     */
+    static JSONObject copiedSettings(Container srcContainer, int id, String name) throws JSONException {
+        JSONObject data = new JSONObject(srcContainer.toJSON().toString());
+        data.put("id", id);
+        data.put("name", name);
+        return data;
     }
 
 
