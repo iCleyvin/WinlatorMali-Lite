@@ -300,11 +300,13 @@ public abstract class FileUtils {
 
     /**
      * Winlator Mali Lite: copies a file or folder that came from a package (a .wcp, a download) to dst, which must end
-     * up inside dstRoot. No link in the source is followed or copied; a link at a target file is replaced, not
-     * written through; and every target is checked, links resolved, to be inside dstRoot before anything is written
-     * (a folder link that stays inside, such as home/xuser, is kept). The source itself, every folder on its path
-     * resolved, must be inside srcRoot (the package): a link in a middle folder of the path is not followed out either.
-     * Returns what could not be copied ("path: why"); empty when everything was.
+     * up inside dstRoot. A link in the source, at any depth, is copied as the file or folder it leads to when that is
+     * inside srcRoot (the package); one that leads out of it, or to nothing, is not copied and is reported. No link
+     * is copied as a link. A link at a target file is replaced, not written through; and every target is checked,
+     * links resolved, to be inside dstRoot before anything is written (a folder link that stays inside, such as
+     * home/xuser, is kept). The source itself, every folder on its path resolved, must be inside srcRoot: a link in a
+     * middle folder of the path is not followed out either. Returns what could not be copied ("path: why"); empty
+     * when everything was.
      */
     public static java.util.List<String> copyUntrusted(File src, File srcRoot, File dst, File dstRoot) {
         java.util.List<String> failed = new java.util.ArrayList<>();
@@ -313,23 +315,25 @@ public abstract class FileUtils {
             failed.add(name + ": " + src + " leads out of " + srcRoot + ", refused");
             return failed;
         }
-        // The package's own link to one of its own files (resolved inside it, checked just above) is that file.
-        if (isSymlink(src)) {
-            try {
-                File target = src.getCanonicalFile();
-                if (target.isFile()) src = target;
-            } catch (IOException e) {
-                // Left as the link: refused below with its name.
-            }
-        }
-        copyUntrusted(src, dst, dstRoot, name, failed);
+        copyUntrusted(src, srcRoot, dst, dstRoot, name, failed, new java.util.HashSet<>());
         return failed;
     }
 
-    private static void copyUntrusted(File src, File dst, File dstRoot, String name, java.util.List<String> failed) {
+    // "open" holds the folders being copied on the way here, so a link back into one of them cannot loop.
+    private static void copyUntrusted(File src, File srcRoot, File dst, File dstRoot, String name, java.util.List<String> failed, java.util.Set<String> open) {
+        // The package's own link to one of its own files or folders is copied as that file or folder.
         if (isSymlink(src)) {
-            failed.add(name + ": is a link in the package, not copied");
-            return;
+            File target = null;
+            try {
+                if (PathSafety.isInside(srcRoot, src)) target = src.getCanonicalFile();
+            } catch (IOException e) {
+                // Not resolved: refused just below.
+            }
+            if (target == null || !target.exists()) {
+                failed.add(name + ": is a link that leads " + (target == null ? "out of the package" : "to nothing") + ", not copied");
+                return;
+            }
+            src = target;
         }
         boolean folder = src.isDirectory();
         if (!folder && !src.isFile()) {
@@ -342,6 +346,16 @@ public abstract class FileUtils {
             return;
         }
         if (folder) {
+            String key;
+            try {
+                key = src.getCanonicalPath();
+            } catch (IOException e) {
+                key = src.getAbsolutePath();
+            }
+            if (open.contains(key)) {
+                failed.add(name + ": a link leads back into a folder being copied, not copied again");
+                return;
+            }
             if (!dst.isDirectory() && !dst.mkdirs()) {
                 failed.add(name + ": could not create " + dst);
                 return;
@@ -351,7 +365,12 @@ public abstract class FileUtils {
                 failed.add(name + ": could not be read");
                 return;
             }
-            for (String child : names) copyUntrusted(new File(src, child), new File(dst, child), dstRoot, name + "/" + child, failed);
+            open.add(key);
+            try {
+                for (String child : names) copyUntrusted(new File(src, child), srcRoot, new File(dst, child), dstRoot, name + "/" + child, failed, open);
+            } finally {
+                open.remove(key);
+            }
             return;
         }
         File parent = dst.getAbsoluteFile().getParentFile();
