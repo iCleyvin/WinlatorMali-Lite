@@ -2605,12 +2605,18 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     private static final String TAG = "DXWrapperExtraction";
 
-    /** Adds a session problem when an archive could not be extracted. Returns ok. */
-    /** "None" in any case, or nothing: new containers keep ddrawrapper=none (lower case), old ones "None". */
+    /**
+     * "None" in any case, or nothing: new containers keep ddrawrapper=none (lower case), old ones "None".
+     * The VKD3D entry arrives as "vkd3d-" + version ("vkd3d-None"; "vkd3d-null" when the container has no version).
+     */
     private static boolean isNone(String wrapper) {
-        return wrapper == null || wrapper.trim().isEmpty() || wrapper.trim().equalsIgnoreCase("none");
+        if (wrapper == null) return true;
+        String version = wrapper.trim();
+        if (version.regionMatches(true, 0, "vkd3d-", 0, 6)) version = version.substring(6);
+        return version.isEmpty() || version.equalsIgnoreCase("none") || version.equals("null");
     }
 
+    /** Adds a session problem when an archive could not be extracted. Returns ok. */
     private boolean extracted(String what, boolean ok) {
         if (!ok) com.winlator.cmod.core.ErrorReport.addSessionProblem(getString(R.string.error_component_not_extracted, what, TarCompressorUtils.getLastError()));
         return ok;
