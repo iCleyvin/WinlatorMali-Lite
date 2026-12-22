@@ -13,12 +13,22 @@ public final class ContentIdentity {
 
     public static boolean isSame(ContentProfile installed, ContentProfile catalog) {
         if (installed == null || catalog == null || installed.type != catalog.type) return false;
+        // A runtime in imagefs/opt came without a profile, so without a build of its own: a bare version number could
+        // pass for several entries ("proton-11.0-3-arm64ec" for Proton (v20) and GE-Proton (v14)). Only its exact
+        // folder name counts; else the catalog row offers it again, and installing it then ends as "already installed".
+        if (isInOpt(installed)) return installed.installDir.getName().toLowerCase(Locale.ROOT).equals(typedName(catalog));
         String name = key(installed.verName);
         if (name.isEmpty()) return false;
         if (!name.equals(key(catalog.verName)) && !name.equals(key(catalog.packageVerName))) return false;
-        // The build number tells builds of one version apart. A catalog that gives none, or a runtime in imagefs/opt
-        // (installed without a profile, so without a number of its own), is matched by its name alone.
-        return catalog.verCode <= 0 || isInOpt(installed) || installed.verCode == catalog.verCode;
+        // The build number tells builds of one version apart; when the catalog or the package gives none, the name
+        // alone decides.
+        return catalog.verCode <= 0 || installed.verCode <= 0 || installed.verCode == catalog.verCode;
+    }
+
+    /** The full name of a catalog entry: type, name and build ("proton-9.0-arm64ec", "proton-11.0-3-arm64ec-20"). */
+    static String typedName(ContentProfile catalog) {
+        String prefix = catalog.type == ContentProfile.ContentType.CONTENT_TYPE_PROTON ? "proton-" : "wine-";
+        return prefix + key(catalog.verName) + (catalog.verCode > 0 ? "-" + catalog.verCode : "");
     }
 
     static boolean isInOpt(ContentProfile installed) {
