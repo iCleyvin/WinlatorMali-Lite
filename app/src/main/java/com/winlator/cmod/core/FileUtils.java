@@ -109,17 +109,21 @@ public abstract class FileUtils {
     }
 
     /**
-     * Winlator Mali Lite: writes through "<name>.tmp" and a rename, so a full phone or a crash leaves either the old
+     * Winlator Mali Lite: writes through a temporary file next to it and a rename, so a full phone or a crash leaves either the old
      * file or the new one, never half of one. Returns why it failed (no space, no permission...), or null.
      */
     public static String writeStringAtomically(File file, String data) {
-        File tmp = new File(file.getAbsoluteFile().getParentFile(), file.getName() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write(data.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            out.getFD().sync();
+        File tmp = null;
+        try {
+            // A new file of its own: never one, or a link, that was already there under that name.
+            tmp = File.createTempFile(file.getName() + ".", ".tmp", file.getAbsoluteFile().getParentFile());
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(data.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
         }
         catch (IOException e) {
-            tmp.delete();
+            if (tmp != null) tmp.delete();
             return describeWriteFailure(file, e);
         }
         if (!tmp.renameTo(file)) {
