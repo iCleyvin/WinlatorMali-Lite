@@ -42,10 +42,15 @@ public abstract class WineUtils {
         FileUtils.symlink("../drive_c", dosdevicesPath+"/c:");
         FileUtils.symlink(container.getRootDir().getPath() + "/../..", dosdevicesPath+"/z:");
 
+        // <data>/files/imagefs/home/xuser-N: the folder named after this build's package (upstream hard-coded its own).
+        File dataDir = container.getRootDir().getAbsoluteFile();
+        for (int up = 0; up < 4 && dataDir != null; up++) dataDir = dataDir.getParentFile();
+        String packageName = dataDir != null ? dataDir.getName() : "com.winlator.cmod";
         for (String[] drive : container.drivesIterator()) {
             File linkTarget = new File(drive[1]);
             String path = linkTarget.getAbsolutePath();
-            if (!linkTarget.isDirectory() && path.endsWith("/com.winlator.cmod/storage")) {
+            // The app's own internal storage folder (upstream's drive E:).
+            if (!linkTarget.isDirectory() && path.endsWith("/" + packageName + "/storage")) {
                 linkTarget.mkdirs();
                 FileUtils.chmod(linkTarget, 0771);
             }

@@ -458,7 +458,21 @@ public class Container {
         };
     }
 
-    public void saveData() {
+    /**
+     * Writes the settings file; on failure the player is told why (no space, no permission...) and the previous file
+     * is kept whole. Returns whether it was written.
+     */
+    public boolean saveData() {
+        String problem = writeData();
+        if (problem == null) return true;
+        android.content.Context context = containerManager != null ? containerManager.getContext() : null;
+        com.winlator.cmod.core.ErrorReport.report(context, "Container settings not saved",
+            "The changes to \"" + name + "\" could not be saved; it keeps its previous settings.\n" + problem);
+        return false;
+    }
+
+    /** Writes .container through a temporary file (never left half written); returns why it failed, or null. */
+    public String writeData() {
         try {
             JSONObject data = new JSONObject();
             data.put("id", id);
@@ -497,9 +511,11 @@ public class Container {
             data.put("exclusiveXInput", exclusiveXInput);
         data.put("emulationMode", emulationMode.name());
         if (!WineInfo.isMainWineVersion(wineVersion)) data.put("wineVersion", wineVersion);
-            FileUtils.writeString(getConfigFile(), data.toString());
+            return FileUtils.writeStringAtomically(getConfigFile(), data.toString());
         }
-        catch (JSONException e) {}
+        catch (JSONException e) {
+            return "The settings could not be encoded: " + com.winlator.cmod.core.ErrorReport.describe(e);
+        }
     }
 
 

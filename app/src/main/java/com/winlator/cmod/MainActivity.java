@@ -70,6 +70,8 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Failures found away from a screen (a settings file not written...) get their dialog on the one in front.
+        com.winlator.cmod.core.ErrorReport.track(getApplication());
         // Undo root tuning a game left in place if the app died before restoring it
         com.winlator.cmod.perf.root.RootTuning.restoreLeftover(this);
         // Why the last game session ended, when it ended on its own (kept across the app restart that ends a session)

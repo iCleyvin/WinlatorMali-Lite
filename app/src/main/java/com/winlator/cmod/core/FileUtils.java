@@ -108,6 +108,42 @@ public abstract class FileUtils {
         return false;
     }
 
+    /**
+     * Winlator Mali Lite: writes through "<name>.tmp" and a rename, so a full phone or a crash leaves either the old
+     * file or the new one, never half of one. Returns why it failed (no space, no permission...), or null.
+     */
+    public static String writeStringAtomically(File file, String data) {
+        File tmp = new File(file.getAbsoluteFile().getParentFile(), file.getName() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(data.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.getFD().sync();
+        }
+        catch (IOException e) {
+            tmp.delete();
+            return describeWriteFailure(file, e);
+        }
+        if (!tmp.renameTo(file)) {
+            tmp.delete();
+            return "Could not replace " + file + " with its new version.";
+        }
+        return null;
+    }
+
+    /** A write error in words: no space (with what is free), no permission, read-only storage, or the error itself. */
+    public static String describeWriteFailure(File file, IOException e) {
+        String message = String.valueOf(e.getMessage());
+        File dir = file.getAbsoluteFile().getParentFile();
+        if (message.contains("ENOSPC") || message.contains("No space left"))
+            return "No space left on the phone to write " + file + " (" + StringUtils.formatBytes(dir != null ? dir.getUsableSpace() : 0) + " free). Free some space and try again.";
+        if (message.contains("EACCES") || message.contains("Permission denied"))
+            return "No permission to write " + file + ".";
+        if (message.contains("EROFS") || message.contains("Read-only"))
+            return "The storage is read-only: " + file + " could not be written.";
+        if (message.contains("ENOENT") || message.contains("No such file"))
+            return "The folder of " + file + " is missing, so it could not be written.";
+        return "Could not write " + file + ": " + ErrorReport.describe(e);
+    }
+
     public static boolean writeString(File file, String data) {
         try (BufferedWriter bw = new BufferedWriter(new FileWriter(file))) {
             bw.write(data);

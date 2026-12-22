@@ -1,6 +1,7 @@
 package com.winlator.cmod.core;
 
 import android.app.Activity;
+import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
@@ -26,6 +27,42 @@ public final class ErrorReport {
     private static final float MAX_TEXT_SHARE = 0.4f;
 
     private ErrorReport() {}
+
+    // ---- Failures found away from any screen (a settings file that could not be written...) ----
+
+    private static volatile java.lang.ref.WeakReference<Activity> foreground = new java.lang.ref.WeakReference<>(null);
+    private static boolean tracking = false;
+
+    /** Follows which screen is in front, so report() can put its dialog there. Call from each activity's onCreate. */
+    public static synchronized void track(Application application) {
+        if (tracking || application == null) return;
+        tracking = true;
+        application.registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+            @Override public void onActivityResumed(Activity activity) { foreground = new java.lang.ref.WeakReference<>(activity); }
+            @Override public void onActivityPaused(Activity activity) { if (foreground.get() == activity) foreground = new java.lang.ref.WeakReference<>(null); }
+            @Override public void onActivityCreated(Activity activity, android.os.Bundle state) {}
+            @Override public void onActivityStarted(Activity activity) {}
+            @Override public void onActivityStopped(Activity activity) {}
+            @Override public void onActivitySaveInstanceState(Activity activity, android.os.Bundle state) {}
+            @Override public void onActivityDestroyed(Activity activity) {}
+        });
+    }
+
+    /**
+     * Any thread, any caller: a dialog on the screen in front; with no screen in front (the session is closing, the
+     * app is in the background), a toast now and the same dialog at the next start of the app.
+     */
+    public static void report(Context context, String title, String detail) {
+        Activity activity = foreground.get();
+        if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
+            show(activity, title, detail);
+            return;
+        }
+        Log.e(TAG, title + ": " + detail);
+        if (context == null) return;
+        saveForNextStart(context, title, detail);
+        toast(context, title + ": " + detail);
+    }
 
     /** A dialog that stays until the player closes it; its text can be selected and copied. Any thread. */
     public static void show(Activity activity, String title, String detail) {

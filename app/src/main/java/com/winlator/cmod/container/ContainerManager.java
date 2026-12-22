@@ -17,11 +17,6 @@ import com.winlator.cmod.xenvironment.ImageFs;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.Locale;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.io.InputStream;
-import java.io.FileOutputStream;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -168,10 +163,9 @@ public class ContainerManager {
 
     // Writes the settings file in the staging folder, then moves the folder into place in one step.
     private boolean finishStaging(Container container, File stagingDir, File containerDir) {
-        container.saveData();
-        File config = container.getConfigFile();
-        if (!config.isFile() || config.length() == 0) {
-            lastError = "Could not write the container's settings file " + config + freeSpaceNote();
+        String problem = container.writeData();
+        if (problem != null) {
+            lastError = "Could not write the container's settings file: " + problem;
             return false;
         }
         if (containerDir.exists()) {
@@ -183,6 +177,9 @@ public class ContainerManager {
             return false;
         }
         container.setRootDir(containerDir);
+        // The prefix's drive links come from the pattern's author (upstream's /data/data/com.winlator.cmod/...) or were
+        // left out by the copy; they are rebuilt at every launch, and from here on they are this app's from the start.
+        com.winlator.cmod.core.WineUtils.createDosdevicesSymlinks(container);
         return true;
     }
 
@@ -365,12 +362,16 @@ public class ContainerManager {
 
     // From Bannerlator: the Wine layer's PE files into the prefix. Creation never overwrites an existing file; the
     // in-place layer update (refreshCommonDlls) overwrites only files still carrying Wine's builtin marker.
-    private void extractCommonDlls(WineInfo wineInfo, String srcName, String dstName, File containerDir, OnExtractFileListener onExtractFileListener) {
-        if (wineInfo == null || wineInfo.path == null || wineInfo.path.isEmpty()) return;
-        copyLayerDlls(new File(wineInfo.path), wineInfo.isArm64EC(), srcName, dstName, containerDir, false, onExtractFileListener);
+    // Returns the files that could not be copied (empty when all were).
+    private List<String> extractCommonDlls(WineInfo wineInfo, String srcName, String dstName, File containerDir, OnExtractFileListener onExtractFileListener) {
+        List<String> failed = new ArrayList<>();
+        if (wineInfo == null || wineInfo.path == null || wineInfo.path.isEmpty()) return failed;
+        copyLayerDlls(new File(wineInfo.path), wineInfo.isArm64EC(), srcName, dstName, containerDir, false, onExtractFileListener, failed);
+        return failed;
     }
 
-    static int copyLayerDlls(File layerDir, boolean arm64ec, String srcName, String dstName, File containerDir, boolean overwriteBuiltins, OnExtractFileListener onExtractFileListener) {
+    // Winlator Mali Lite: a DLL that could not be copied is added to "failed" (name: reason), not skipped in silence.
+    static int copyLayerDlls(File layerDir, boolean arm64ec, String srcName, String dstName, File containerDir, boolean overwriteBuiltins, OnExtractFileListener onExtractFileListener, List<String> failed) {
         File srcDir = new File(layerDir, "lib/wine/" + srcName);
 
         File[] srcfiles = srcDir.listFiles(file -> file.isFile());
@@ -392,14 +393,20 @@ public class ContainerManager {
                 if (dstFile == null) continue;
             }
             if (FileUtils.copy(file, dstFile)) written++;
+            else failed.add(dstName + "/" + dllName);
         }
         return written;
     }
 
     /** Layer-update refresh of system32 + syswow64 from {@code layerDir}, as in Bannerlator. */
     public static int refreshCommonDlls(File layerDir, boolean arm64ec, File containerDir) {
-        int written = copyLayerDlls(layerDir, arm64ec, arm64ec ? "aarch64-windows" : "x86_64-windows", "system32", containerDir, true, null);
-        written += copyLayerDlls(layerDir, arm64ec, "i386-windows", "syswow64", containerDir, true, null);
+        List<String> failed = new ArrayList<>();
+        int written = copyLayerDlls(layerDir, arm64ec, arm64ec ? "aarch64-windows" : "x86_64-windows", "system32", containerDir, true, null, failed);
+        written += copyLayerDlls(layerDir, arm64ec, "i386-windows", "syswow64", containerDir, true, null, failed);
+        if (!failed.isEmpty())
+            com.winlator.cmod.core.ErrorReport.addSessionProblem("Wine DLLs not updated in the container (" + failed.size() + "): "
+                + String.join(", ", failed.subList(0, Math.min(8, failed.size()))) + (failed.size() > 8 ? "..." : "")
+                + " (free space: " + com.winlator.cmod.core.StringUtils.formatBytes(containerDir.getUsableSpace()) + ")");
         return written;
     }
 
@@ -415,54 +422,6 @@ public class ContainerManager {
         if (n < 64 || head[0] != 'M' || head[1] != 'Z') return false;
         String stub = new String(head, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1);
         return stub.contains("Wine builtin DLL") || stub.contains("Wine placeholder DLL");
-    }
-
-    public static String getPatternUrlForWineVersion(String wineVersion) {
-        if (wineVersion == null) return null;
-        String lower = wineVersion.toLowerCase(Locale.US);
-        if (lower.contains("proton-9.0-arm64ec") || lower.contains("proton-9-arm64ec")) {
-            return "https://github.com/GunaCharanTeja/Winlator-Extras/releases/download/proton-9-arm64ec/proton-9.0-arm64ec_container_pattern.tzst";
-        } else if (lower.contains("proton-10-arm64ec") || lower.contains("proton-10.0-4-arm64ec") || lower.contains("proton-10")) {
-            return "https://github.com/GunaCharanTeja/Winlator-Extras/releases/download/Sd/proton-10-arm64ec_container_pattern.tzst";
-        } else if (lower.contains("proton-9.0-x86_64") || lower.contains("proton-9-x86_64")) {
-            return "https://github.com/GunaCharanTeja/Winlator-Extras/releases/download/Sd/proton-9.0-x86_64_container_pattern.tzst";
-        }
-        return null;
-    }
-
-    private static File downloadContainerPatternSync(Context context, String urlStr, String versionName) {
-        try {
-            File patternsDir = new File(context.getFilesDir(), "contents/patterns");
-            if (!patternsDir.exists()) patternsDir.mkdirs();
-            File dest = new File(patternsDir, versionName + "_container_pattern.tzst");
-
-            URL url = new URL(urlStr);
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0 WinlatorMali");
-            conn.setConnectTimeout(15000);
-            conn.setReadTimeout(30000);
-
-            int status = conn.getResponseCode();
-            if (status == HttpURLConnection.HTTP_MOVED_TEMP || status == HttpURLConnection.HTTP_MOVED_PERM || status == 307 || status == 308) {
-                String newUrl = conn.getHeaderField("Location");
-                conn = (HttpURLConnection) new URL(newUrl).openConnection();
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 WinlatorMali");
-            }
-
-            try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(dest)) {
-                byte[] buffer = new byte[65536];
-                int read;
-                while ((read = is.read(buffer)) != -1) {
-                    fos.write(buffer, 0, read);
-                }
-            }
-            if (dest.exists() && dest.length() > 0) {
-                return dest;
-            }
-        } catch (Exception e) {
-            Log.e("ContainerManager", "Failed to download pattern for " + versionName, e);
-        }
-        return null;
     }
 
     private void ensureWineRegistryExists(File containerDir) {
@@ -529,12 +488,19 @@ public class ContainerManager {
                 + "\nReinstall this Wine version from Contents, or pick another one." + freeSpaceNote();
 
         if (result) {
+            List<String> failed;
             if (wineInfo.isArm64EC())
-                extractCommonDlls(wineInfo, "aarch64-windows", "system32", containerDir, onExtractFileListener); // arm64ec only
+                failed = extractCommonDlls(wineInfo, "aarch64-windows", "system32", containerDir, onExtractFileListener); // arm64ec only
             else
-                extractCommonDlls(wineInfo, "x86_64-windows", "system32", containerDir, onExtractFileListener);
+                failed = extractCommonDlls(wineInfo, "x86_64-windows", "system32", containerDir, onExtractFileListener);
 
-            extractCommonDlls(wineInfo, "i386-windows", "syswow64", containerDir, onExtractFileListener);
+            failed.addAll(extractCommonDlls(wineInfo, "i386-windows", "syswow64", containerDir, onExtractFileListener));
+            // A prefix missing some of its Wine's DLLs breaks in ways that are hard to trace: the creation fails instead.
+            if (!failed.isEmpty()) {
+                lastError = "Could not copy " + failed.size() + " of " + wineVersion + "'s DLLs into the container: "
+                    + String.join(", ", failed.subList(0, Math.min(8, failed.size()))) + (failed.size() > 8 ? "..." : "") + freeSpaceNote();
+                result = false;
+            }
         }
         else Log.e("ContainerManager", "No prefix for " + wineVersion + ": neither " + containerPattern + " nor " + wineInfo.path + "/prefixPack.txz");
 

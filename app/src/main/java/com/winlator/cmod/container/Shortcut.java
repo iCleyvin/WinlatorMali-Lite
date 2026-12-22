@@ -644,7 +644,13 @@ public class Shortcut {
             return;
         }
 
-        FileUtils.writeString(file, content.toString());
+        // Through a temporary file: a full phone used to leave the shortcut half written, and so gone.
+        String problem = FileUtils.writeStringAtomically(file, content.toString());
+        if (problem != null) {
+            android.content.Context context = container != null && container.getManager() != null ? container.getManager().getContext() : null;
+            com.winlator.cmod.core.ErrorReport.report(context, "Shortcut settings not saved",
+                "The changes to the shortcut \"" + name + "\" could not be saved; it keeps its previous settings.\n" + problem);
+        }
     }
 
     public void genUUID() {
