@@ -333,6 +333,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         ThemeManager.applyTheme(this);
 
         super.onCreate(savedInstanceState);
+        com.winlator.cmod.core.ErrorReport.track(getApplication());
         com.winlator.cmod.logs.SessionLog.installCrashHandler(this);
         com.winlator.cmod.core.ProcessHelper.killAllWineProcesses();
         AppUtils.hideSystemUI(this);
@@ -2640,7 +2641,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             ContentProfile dxvkProfile = contentsManager.getProfileByEntryName(dxvkWrapper);
             if (dxvkProfile != null) {
                 Log.d(TAG, "Applying user-defined DXVK content profile: " + dxvkWrapper);
-                contentsManager.applyContent(dxvkProfile);
+                ok &= contentsManager.applyContent(dxvkProfile);
             } else {
                 Log.d(TAG, "Extracting fallback DXVK .tzst archive: " + dxvkWrapper);
                 ok &= extracted(dxvkWrapper.toUpperCase(java.util.Locale.ROOT), TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "dxwrapper/" + dxvkWrapper + ".tzst", windowsDir, onExtractFileListener));
@@ -2659,7 +2660,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 ContentProfile vkd3dProfile = contentsManager.getProfileByEntryName(vkd3dWrapper);
                 if (vkd3dProfile != null) {
                     Log.d(TAG, "Applying user-defined VKD3D content profile: " + vkd3dWrapper);
-                    contentsManager.applyContent(vkd3dProfile);
+                    ok &= contentsManager.applyContent(vkd3dProfile);
                 } else {
                     Log.d(TAG, "Extracting fallback VKD3D .tzst archive: " + vkd3dWrapper);
                     ok &= extracted(vkd3dWrapper.toUpperCase(java.util.Locale.ROOT), TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "dxwrapper/" + vkd3dWrapper + ".tzst", windowsDir, onExtractFileListener));
@@ -2677,7 +2678,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 ContentProfile d7vkProfile = contentsManager.getProfileByEntryName(ddrawrapper);
                 if (d7vkProfile != null) {
                     Log.d(TAG, "Applying D7VK content profile: " + ddrawrapper);
-                    contentsManager.applyContent(d7vkProfile);
+                    ok &= contentsManager.applyContent(d7vkProfile);
                 }
                 else {
                     Log.e(TAG, "D7VK not installed: " + ddrawrapper);

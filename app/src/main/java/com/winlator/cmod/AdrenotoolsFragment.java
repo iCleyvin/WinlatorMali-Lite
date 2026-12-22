@@ -71,6 +71,9 @@ public class AdrenotoolsFragment extends Fragment {
             String driver = adrenotoolsManager.installDriver(uri);
             if (!driver.isEmpty())
                 ((DriversAdapter)recyclerView.getAdapter()).addItem(driver);
+            else
+                com.winlator.cmod.core.ErrorReport.show(getActivity(), "Driver not installed",
+                    adrenotoolsManager.getLastError() != null ? adrenotoolsManager.getLastError() : "Unknown reason.");
         }
      }       
     

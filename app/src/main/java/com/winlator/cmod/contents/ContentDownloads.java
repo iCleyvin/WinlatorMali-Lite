@@ -168,7 +168,7 @@ public final class ContentDownloads {
                     installed[0] = profile;
                 }
             };
-            manager.extraContentFile(Uri.parse(archive.getAbsolutePath()), stagingDir, new ContentsManager.OnInstallFinishedCallback() {
+            manager.extraContentFile(Uri.parse(archive.getAbsolutePath()), stagingDir, Uri.parse(task.url).getLastPathSegment(), new ContentsManager.OnInstallFinishedCallback() {
                 @Override
                 public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
                     error[0] = ContentsManager.describeFailure(reason, e);

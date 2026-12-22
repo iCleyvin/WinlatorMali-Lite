@@ -161,44 +161,70 @@ public class AdrenotoolsManager {
         return hasExtracted;
     }
     
+    // Winlator Mali Lite: why the last installDriver returned "", for the player.
+    private String lastError;
+
+    public String getLastError() {
+        return lastError;
+    }
+
     public String installDriver(Uri driverUri) {
+        lastError = null;
         File tmpDir = new File(adrenotoolsContentDir, "tmp");
-        if (tmpDir.exists()) tmpDir.delete();
+        if (tmpDir.exists()) FileUtils.delete(tmpDir);
         tmpDir.mkdirs();
-        ZipInputStream zis;
-        InputStream is;
         String name = "";
-        
-        try {
-            is = mContext.getContentResolver().openInputStream(driverUri);
-            zis = new ZipInputStream(is);
+
+        try (InputStream is = mContext.getContentResolver().openInputStream(driverUri);
+             ZipInputStream zis = new ZipInputStream(is)) {
             ZipEntry entry = zis.getNextEntry();
             while (entry != null) {
+                if (entry.isDirectory()) {
+                    entry = zis.getNextEntry();
+                    continue;
+                }
+                // Names from the zip stay inside the driver's folder: no "../", no absolute paths, no sub-folders.
+                String problem = com.winlator.cmod.core.PathSafety.checkName(entry.getName());
+                if (problem != null) {
+                    lastError = "The driver zip has an entry that is not a plain file name (" + problem + "). Nothing was installed.";
+                    FileUtils.delete(tmpDir);
+                    return "";
+                }
                 File dstFile = new File(tmpDir, entry.getName());
                 Files.copy(zis, dstFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
                 entry = zis.getNextEntry();
             }
-            zis.close();
             if (new File(tmpDir, "meta.json").exists()) {
                 name = getDriverName(tmpDir.getName());
-                File dst = new File(adrenotoolsContentDir, name);
-                if (!dst.exists() && !name.equals(""))
-                    tmpDir.renameTo(dst);
-                else {
+                String problem = com.winlator.cmod.core.PathSafety.checkName(name);
+                File dst = problem == null ? new File(adrenotoolsContentDir, name) : null;
+                if (problem != null || !com.winlator.cmod.core.PathSafety.isInside(adrenotoolsContentDir, dst)) {
+                    lastError = "The driver's meta.json gives a name that cannot be a folder (" + (problem != null ? problem : name) + ").";
+                    name = "";
+                    FileUtils.delete(tmpDir);
+                }
+                else if (dst.exists()) {
+                    lastError = "A driver named \"" + name + "\" is already installed. Remove it first to install this one.";
+                    name = "";
+                    FileUtils.delete(tmpDir);
+                }
+                else if (!tmpDir.renameTo(dst)) {
+                    lastError = "Could not move the driver to " + dst + ".";
                     name = "";
                     FileUtils.delete(tmpDir);
                 }
             }
             else {
-                Log.d("AdrenotoolsManager", "Failed to install driver, a valid driver has not been selected");
-                tmpDir.delete();
+                lastError = "This zip is not an Adrenotools driver: it has no meta.json.";
+                FileUtils.delete(tmpDir);
             }
         }
-        catch (IOException e) {
-            Log.d("AdrenotoolsManager", "Failed to install driver, a valid driver has not been selected");
-            tmpDir.delete();
+        catch (IOException | RuntimeException e) {
+            lastError = "The driver could not be read: " + com.winlator.cmod.core.ErrorReport.describe(e);
+            FileUtils.delete(tmpDir);
+            name = "";
         }
-        
+
         return name;
     }
     

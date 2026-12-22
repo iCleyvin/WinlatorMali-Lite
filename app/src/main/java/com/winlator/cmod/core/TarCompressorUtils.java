@@ -44,6 +44,48 @@ public abstract class TarCompressorUtils {
         return false;
     }
 
+    // Winlator Mali Lite: an archive (a downloaded .wcp, a driver, a backup) only writes inside its destination. A name
+    // with ".." or an absolute path, or a file written through a link that leads out of the destination, stops the
+    // extraction with the entry named, before anything is written there.
+    private static final class Guard {
+        private final File destination;
+        private String base;
+        private final java.util.HashMap<String, Boolean> parents = new java.util.HashMap<>();
+
+        Guard(File destination) {
+            this.destination = destination;
+        }
+
+        // Why this entry may not be written, or null.
+        String check(String entryName, File file) {
+            String problem = PathSafety.checkEntryName(entryName);
+            if (problem != null) return unsafe(problem);
+            File parent = file.getAbsoluteFile().getParentFile();
+            if (parent == null) return unsafe("\"" + entryName + "\" has no folder");
+            Boolean inside = parents.get(parent.getPath());
+            if (inside == null) {
+                try {
+                    if (base == null) base = destination.getCanonicalPath();
+                    String path = parent.getCanonicalPath();
+                    inside = path.equals(base) || path.startsWith(base + File.separator);
+                } catch (IOException e) {
+                    inside = false;
+                }
+                parents.put(parent.getPath(), inside);
+            }
+            return inside ? null : unsafe("\"" + entryName + "\" would be written through a link that leads out of " + destination);
+        }
+
+        // A link just made can change where later names lead.
+        void linkCreated() {
+            parents.clear();
+        }
+
+        private static String unsafe(String why) {
+            return "The archive tries to write outside its folder (" + why + "). It was not extracted: it is damaged or not safe.";
+        }
+    }
+
     // Interface to define the exclusion filter
     public interface ExclusionFilter {
         boolean shouldInclude(File file);
@@ -178,9 +220,12 @@ public abstract class TarCompressorUtils {
         try (InputStream inStream = getCompressorInputStream(type, source);
              ArchiveInputStream tar = new TarArchiveInputStream(inStream)) {
             TarArchiveEntry entry;
+            Guard guard = new Guard(destination);
             while ((entry = (TarArchiveEntry)tar.getNextEntry()) != null) {
                 if (!tar.canReadEntryData(entry)) continue;
                 File file = new File(destination, entry.getName());
+                String unsafe = guard.check(entry.getName(), file);
+                if (unsafe != null) return fail(unsafe);
 
                 if (onExtractFileListener != null) {
                     file = onExtractFileListener.onExtractFile(file, entry.getSize());
@@ -194,8 +239,11 @@ public abstract class TarCompressorUtils {
                 else {
                     if (entry.isSymbolicLink()) {
                         FileUtils.symlink(entry.getLinkName(), file.getAbsolutePath());
+                        guard.linkCreated();
                     }
                     else {
+                        // A link left here (by this archive or before) is replaced, never written through.
+                        if (FileUtils.isSymlink(file)) file.delete();
                         try (BufferedOutputStream outStream = new BufferedOutputStream(new FileOutputStream(file), StreamUtils.BUFFER_SIZE)) {
                             StreamUtils.copyOrThrow(tar, outStream);
                         }
@@ -264,6 +312,7 @@ public abstract class TarCompressorUtils {
              TarArchiveInputStream tar = new TarArchiveInputStream(inStream)) {
             TarArchiveEntry entry;
             String topLevelDirectory = null;
+            Guard guard = new Guard(destination);
             while ((entry = (TarArchiveEntry) tar.getNextEntry()) != null) {
                 if (!tar.canReadEntryData(entry)) continue;
 
@@ -283,8 +332,14 @@ public abstract class TarCompressorUtils {
                 }
 
                 // Adjust the extraction path to remove the top-level directory
-                String adjustedName = entryName.replaceFirst("^" + topLevelDirectory, "");
+                String adjustedName = entryName;
+                if (topLevelDirectory != null && entryName.startsWith(topLevelDirectory)) {
+                    adjustedName = entryName.substring(topLevelDirectory.length()).replaceFirst("^/+", "");
+                    if (adjustedName.isEmpty()) continue;
+                }
                 File file = new File(destination, adjustedName);
+                String unsafe = guard.check(adjustedName, file);
+                if (unsafe != null) return fail(unsafe);
 
                 if (onExtractFileListener != null) {
                     file = onExtractFileListener.onExtractFile(file, entry.getSize());
@@ -296,7 +351,9 @@ public abstract class TarCompressorUtils {
                 } else {
                     if (entry.isSymbolicLink()) {
                         FileUtils.symlink(entry.getLinkName(), file.getAbsolutePath());
+                        guard.linkCreated();
                     } else {
+                        if (FileUtils.isSymlink(file)) file.delete();
                         try (BufferedOutputStream outStream = new BufferedOutputStream(new FileOutputStream(file), StreamUtils.BUFFER_SIZE)) {
                             StreamUtils.copyOrThrow(tar, outStream);
                         }
@@ -317,13 +374,17 @@ public abstract class TarCompressorUtils {
         if (source == null || !source.isFile()) return fail("File not found: " + source);
         try (java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(new BufferedInputStream(new FileInputStream(source)))) {
             java.util.zip.ZipEntry entry;
+            Guard guard = new Guard(destination);
             while ((entry = zis.getNextEntry()) != null) {
                 File file = new File(destination, entry.getName());
+                String unsafe = guard.check(entry.getName(), file);
+                if (unsafe != null) return fail(unsafe);
                 if (entry.isDirectory()) {
                     if (!file.isDirectory()) file.mkdirs();
                 } else {
                     File parent = file.getParentFile();
                     if (parent != null && !parent.exists()) parent.mkdirs();
+                    if (FileUtils.isSymlink(file)) file.delete();
                     try (BufferedOutputStream bos = new BufferedOutputStream(new FileOutputStream(file))) {
                         byte[] buffer = new byte[StreamUtils.BUFFER_SIZE];
                         int len;

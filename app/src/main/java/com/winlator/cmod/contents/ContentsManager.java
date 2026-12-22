@@ -486,11 +486,25 @@ public class ContentsManager {
     }
 
     public void extraContentFile(Uri uri, OnInstallFinishedCallback callback) {
-        extraContentFile(uri, getTmpDir(context), callback);
+        String sourceName = null;
+        try {
+            sourceName = FileUtils.getUriFileName(context, uri);
+        } catch (RuntimeException e) {
+            // Not a content uri: the name is then read from its path.
+        }
+        extraContentFile(uri, getTmpDir(context), sourceName, callback);
     }
 
     // Extracts into the given staging directory, so several packages can be installed at the same time.
     public void extraContentFile(Uri uri, File file, OnInstallFinishedCallback callback) {
+        extraContentFile(uri, file, null, callback);
+    }
+
+    /**
+     * "sourceName" is the archive's own file name (from its URL or the file picker): a Wine tarball without a
+     * profile.json is installed under it. Downloads are saved under fixed names, so it cannot be read from the uri.
+     */
+    public void extraContentFile(Uri uri, File file, String sourceName, OnInstallFinishedCallback callback) {
         FileUtils.delete(file);
         file.mkdirs();
 
@@ -512,7 +526,8 @@ public class ContentsManager {
             File binDir = new File(file, "bin");
             File libDir = new File(file, "lib");
             if (binDir.exists() && libDir.exists()) {
-                String name = new File(uri.getPath()).getName().replace(".tzst", "").replace(".wcp", "").replace(".tar.xz", "");
+                String source = sourceName != null && !sourceName.isEmpty() ? sourceName : new File(String.valueOf(uri.getPath())).getName();
+                String name = source.replace(".tzst", "").replace(".wcp", "").replace(".tar.xz", "").replace(".txz", "");
                 ContentProfile autoProfile = new ContentProfile();
                 autoProfile.type = name.contains("proton") ? ContentProfile.ContentType.CONTENT_TYPE_PROTON : ContentProfile.ContentType.CONTENT_TYPE_WINE;
                 autoProfile.verName = name;
@@ -539,7 +554,14 @@ public class ContentsManager {
     }
 
     private void finishInstallWineDirect(File srcDir, ContentProfile profile, OnInstallFinishedCallback callback) {
-        File optDir = new File(context.getFilesDir(), "imagefs/opt/" + profile.verName);
+        File optDir;
+        try {
+            optDir = com.winlator.cmod.core.PathSafety.child(new File(context.getFilesDir(), "imagefs/opt"), profile.verName);
+        } catch (java.io.IOException e) {
+            callback.onFailed(InstallFailedReason.ERROR_BADPROFILE, new java.io.IOException("The package's file name \"" + profile.verName
+                + "\" cannot be a folder name. " + e.getMessage()));
+            return;
+        }
         if (optDir.exists()) {
             // Copying into it would mix two builds' files.
             callback.onFailed(InstallFailedReason.ERROR_EXIST, new java.io.IOException(optDir + " is already there. Remove that version in Contents first."));
@@ -559,10 +581,26 @@ public class ContentsManager {
         }
     }
 
-    public void applyContent(ContentProfile profile) {
-        if (profile == null) return;
-        File installDir = getInstallDir(context, profile);
-        if (!installDir.exists() || !installDir.isDirectory()) return;
+    /**
+     * Copies an installed content's files where its profile says (DLLs into the prefix, box64 into imagefs). Only ever
+     * from its own folder and into imagefs. What could not be copied is told when the game starts (a session problem);
+     * returns whether everything was.
+     */
+    public boolean applyContent(ContentProfile profile) {
+        if (profile == null) return false;
+        String what = profile.type + " " + profile.verName;
+        File installDir = profile.installDir != null ? profile.installDir : getInstallDir(context, profile);
+        if (profile.installDir == null && !com.winlator.cmod.core.PathSafety.isInside(getContentTypeDir(context, profile.type), installDir)) {
+            com.winlator.cmod.core.ErrorReport.addSessionProblem(what + " was not applied: its name does not make a folder inside " + getContentTypeDir(context, profile.type) + ".");
+            return false;
+        }
+        if (!installDir.isDirectory()) {
+            com.winlator.cmod.core.ErrorReport.addSessionProblem(what + " could not be applied: its folder " + installDir
+                + " is missing. Install it again from Contents, or pick another version.");
+            return false;
+        }
+        File rootDir = new File(context.getFilesDir(), "imagefs");
+        List<String> failed = new ArrayList<>();
 
         if (profile.fileList != null && !profile.fileList.isEmpty()) {
             for (ContentProfile.ContentFile file : profile.fileList) {
@@ -570,17 +608,24 @@ public class ContentsManager {
                 File src = new File(installDir, file.source);
                 String targetPath = getPathFromTemplate(file.target);
                 File dst = new File(targetPath);
+                // The names come from the package's profile.json: "../" or an absolute path must not reach anything else.
+                // The target's folder is checked, not the target: that may be a link to Wine's own DLL, replaced below.
+                File dstParent = dst.getAbsoluteFile().getParentFile();
+                if (!com.winlator.cmod.core.PathSafety.isInside(installDir, src) || dstParent == null
+                    || !com.winlator.cmod.core.PathSafety.isInside(rootDir, new File(dstParent, "x")) || dst.getName().equals("..")) {
+                    failed.add(file.source + " -> " + file.target + " (outside its folder, refused)");
+                    continue;
+                }
                 if (src.exists()) {
                     File parent = dst.getParentFile();
                     if (parent != null && !parent.exists()) parent.mkdirs();
                     // Replaced, not written into: the old file may be a link to Wine's own copy of the DLL.
                     dst.delete();
-                    FileUtils.copy(src, dst);
+                    if (!FileUtils.copy(src, dst)) failed.add(dst.getName());
                 }
             }
         } else {
             // Fallback for directory structures without explicit profile file lists
-            File rootDir = new File(context.getFilesDir(), "imagefs");
             File sys32 = new File(rootDir, ImageFs.WINEPREFIX + "/drive_c/windows/system32");
             File syswow64 = new File(rootDir, ImageFs.WINEPREFIX + "/drive_c/windows/syswow64");
             File binDir = new File(rootDir, "usr/local/bin");
@@ -593,11 +638,11 @@ public class ContentsManager {
 
                 if (x64Dir.exists() && x64Dir.isDirectory()) {
                     if (!sys32.exists()) sys32.mkdirs();
-                    FileUtils.copy(x64Dir, sys32);
+                    if (!FileUtils.copy(x64Dir, sys32)) failed.add("x64 -> system32");
                 }
                 if (x32Dir.exists() && x32Dir.isDirectory()) {
                     if (!syswow64.exists()) syswow64.mkdirs();
-                    FileUtils.copy(x32Dir, syswow64);
+                    if (!FileUtils.copy(x32Dir, syswow64)) failed.add(x32Dir.getName() + " -> syswow64");
                 }
 
                 // If DLLs are placed directly in the install directory root
@@ -607,8 +652,8 @@ public class ContentsManager {
                         if (f.isFile() && f.getName().toLowerCase().endsWith(".dll")) {
                             if (!sys32.exists()) sys32.mkdirs();
                             if (!syswow64.exists()) syswow64.mkdirs();
-                            FileUtils.copy(f, new File(sys32, f.getName()));
-                            FileUtils.copy(f, new File(syswow64, f.getName()));
+                            if (!FileUtils.copy(f, new File(sys32, f.getName()))) failed.add("system32/" + f.getName());
+                            if (!FileUtils.copy(f, new File(syswow64, f.getName()))) failed.add("syswow64/" + f.getName());
                         }
                     }
                 }
@@ -617,17 +662,23 @@ public class ContentsManager {
                 if (box64Bin.exists()) {
                     if (!binDir.exists()) binDir.mkdirs();
                     File dst = new File(binDir, "box64");
-                    FileUtils.copy(box64Bin, dst);
-                    FileUtils.chmod(dst, 0755);
+                    if (FileUtils.copy(box64Bin, dst)) FileUtils.chmod(dst, 0755);
+                    else failed.add("box64");
                 }
             } else if (profile.type == ContentProfile.ContentType.CONTENT_TYPE_WOWBOX64) {
                 File wowDll = new File(installDir, "wowbox64.dll");
                 if (wowDll.exists()) {
                     if (!sys32.exists()) sys32.mkdirs();
-                    FileUtils.copy(wowDll, new File(sys32, "wowbox64.dll"));
+                    if (!FileUtils.copy(wowDll, new File(sys32, "wowbox64.dll"))) failed.add("wowbox64.dll");
                 }
             }
         }
+
+        if (failed.isEmpty()) return true;
+        com.winlator.cmod.core.ErrorReport.addSessionProblem(what + ": " + failed.size() + " file(s) could not be copied: "
+            + String.join(", ", failed.subList(0, Math.min(8, failed.size()))) + (failed.size() > 8 ? "..." : "")
+            + " (free space: " + com.winlator.cmod.core.StringUtils.formatBytes(rootDir.getUsableSpace()) + ")");
+        return false;
     }
 
     public String getPathFromTemplate(String template) {
@@ -650,7 +701,19 @@ public class ContentsManager {
     }
 
     public void finishInstallContent(ContentProfile profile, File stagingDir, OnInstallFinishedCallback callback) {
-        File installPath = getInstallDir(context, profile);
+        if (profile.type == null) {
+            callback.onFailed(InstallFailedReason.ERROR_BADPROFILE, new java.io.IOException("profile.json gives no type this app knows"));
+            return;
+        }
+        // The folder is named from the package's own profile.json: it must be one plain name inside contents/<type>.
+        File installPath;
+        try {
+            installPath = com.winlator.cmod.core.PathSafety.child(getContentTypeDir(context, profile.type), profile.verName + "-" + profile.verCode);
+        } catch (java.io.IOException e) {
+            callback.onFailed(InstallFailedReason.ERROR_BADPROFILE, new java.io.IOException("The package's profile.json names it \""
+                + profile.verName + "\", which cannot be a folder name. " + e.getMessage()));
+            return;
+        }
         if (installPath.exists()) {
             callback.onFailed(InstallFailedReason.ERROR_EXIST, new java.io.IOException(installPath + " is already there. Remove that version in Contents first."));
             return;
@@ -753,8 +816,9 @@ public class ContentsManager {
         return dir;
     }
 
-    private static void cleanTmpDir(Context context) {
-        FileUtils.delete(getTmpDir(context));
+    // Only the Contents screen's own unpacking folder; the rest of the cache belongs to others (a log zip being shared...).
+    public static void cleanTmpDir(Context context) {
+        FileUtils.delete(new File(context.getCacheDir(), "contents_tmp"));
     }
 
     public List<ContentProfile> getProfiles(ContentProfile.ContentType type) {
@@ -938,10 +1002,14 @@ public class ContentsManager {
             syncContents();
             return failed;
         }
+        // Folders named from a profile: only deleted when they are where such a folder belongs.
         File installPath = getInstallDir(context, profile);
-        if (installPath.exists() && !FileUtils.delete(installPath)) failed = installPath;
-        File optPath = new File(context.getFilesDir(), "imagefs/opt/" + profile.verName);
-        if (optPath.exists() && !FileUtils.delete(optPath)) failed = optPath;
+        if (com.winlator.cmod.core.PathSafety.isInside(getContentTypeDir(context, profile.type), installPath)
+            && installPath.exists() && !FileUtils.delete(installPath)) failed = installPath;
+        File optRoot = new File(context.getFilesDir(), "imagefs/opt");
+        File optPath = new File(optRoot, String.valueOf(profile.verName));
+        if (com.winlator.cmod.core.PathSafety.checkName(profile.verName) == null && com.winlator.cmod.core.PathSafety.isInside(optRoot, optPath)
+            && optPath.exists() && !FileUtils.delete(optPath)) failed = optPath;
         syncContents();
         return failed;
     }

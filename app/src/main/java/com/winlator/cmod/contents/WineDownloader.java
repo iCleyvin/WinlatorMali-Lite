@@ -56,18 +56,12 @@ public class WineDownloader {
         public String runtimeUrl;
         public String targetVersionName;
         public String description;
-        public String patternUrl;
 
         public CloudWineOption(String title, String targetVersionName, String runtimeUrl, String description) {
-            this(title, targetVersionName, runtimeUrl, description, null);
-        }
-
-        public CloudWineOption(String title, String targetVersionName, String runtimeUrl, String description, String patternUrl) {
             this.title = title;
             this.targetVersionName = targetVersionName;
             this.runtimeUrl = runtimeUrl;
             this.description = description;
-            this.patternUrl = patternUrl;
         }
     }
 
@@ -228,8 +222,9 @@ public class WineDownloader {
                             .setTitle("Delete " + verName + "?")
                             .setMessage("Are you sure you want to remove this runtime from Winlator Mali?")
                             .setPositiveButton("Delete", (d, w) -> {
-                                deleteWineVersion(activity, verName);
-                                AppUtils.showToast(activity, verName + " removed.");
+                                String problem = deleteWineVersion(activity, verName);
+                                if (problem != null) com.winlator.cmod.core.ErrorReport.show(activity, verName + " not removed", problem);
+                                else AppUtils.showToast(activity, verName + " removed.");
                                 loaderHolder[0].run();
                                 if (onInstalledCallback != null) onInstalledCallback.run();
                             })
@@ -322,9 +317,7 @@ public class WineDownloader {
                                       TextView tvProgressStatus, TextView tvProgressPercent, Runnable onInstalledCallback) {
 
         String title = option.title;
-        String versionName = option.targetVersionName;
         String urlStr = option.runtimeUrl;
-        String patternUrl = option.patternUrl;
 
         llProgress.setVisibility(View.VISIBLE);
         tvProgressTitle.setText("Downloading " + title);
@@ -334,16 +327,14 @@ public class WineDownloader {
         tvProgressPercent.setText("0%");
 
         Executors.newSingleThreadExecutor().execute(() -> {
-            File wcpFile = null;
-            File patternFile = null;
+            // One work folder per download, named from the URL's hash, with fixed names inside: nothing the catalog
+            // says ends up in a path here. In the app's files, not its cache (the Contents screen empties the cache).
+            File workDir = new File(activity.getFilesDir(), "content_downloads/" + Integer.toHexString(urlStr.hashCode()) + "_" + System.nanoTime());
+            File wcpFile = new File(workDir, "package");
+            File stagingDir = new File(workDir, "staging");
             try {
-                // In the app's files, not its cache: the Contents screen empties the cache when it closes.
-                File cacheDir = new File(activity.getFilesDir(), "content_downloads");
-                cacheDir.mkdirs();
-                String ext = urlStr.endsWith(".tzst") ? ".tzst" : (urlStr.endsWith(".tar.xz") ? ".tar.xz" : ".wcp");
-                wcpFile = new File(cacheDir, versionName + "_" + System.currentTimeMillis() + ext);
+                if (!workDir.mkdirs()) throw new java.io.IOException("Could not create " + workDir);
 
-                File finalWcpFile = wcpFile;
                 downloadFileWithDetailedProgress(urlStr, wcpFile, (progress, readBytes, totalBytes) -> {
                     activity.runOnUiThread(() -> {
                         pbDownload.setProgress(progress);
@@ -353,29 +344,6 @@ public class WineDownloader {
                     });
                 });
 
-                // Download container pattern if URL provided
-                if (patternUrl != null && !patternUrl.isEmpty()) {
-                    activity.runOnUiThread(() -> {
-                        tvProgressTitle.setText("Downloading container pattern for " + title);
-                        tvProgressStatus.setText("Connecting to pattern archive...");
-                        pbDownload.setProgress(0);
-                        tvProgressPercent.setText("0%");
-                    });
-
-                    patternFile = new File(cacheDir, versionName + "_container_pattern_" + System.currentTimeMillis() + ".tzst");
-                    File finalPatternFile = patternFile;
-                    downloadFileWithDetailedProgress(patternUrl, patternFile, (progress, readBytes, totalBytes) -> {
-                        activity.runOnUiThread(() -> {
-                            pbDownload.setProgress(progress);
-                            tvProgressPercent.setText(progress + "%");
-                            String statusStr = String.format(Locale.US, "%.1f MB / %.1f MB", (readBytes / (1024.0 * 1024.0)), (totalBytes / (1024.0 * 1024.0)));
-                            tvProgressStatus.setText("Downloading pattern: " + statusStr);
-                        });
-                    });
-                }
-
-                File finalSavedPatternFile = patternFile;
-
                 activity.runOnUiThread(() -> {
                     pbDownload.setIndeterminate(true);
                     tvProgressTitle.setText("Installing " + title);
@@ -383,84 +351,43 @@ public class WineDownloader {
                 });
 
                 ContentsManager contentsManager = new ContentsManager(activity);
-                File stagingDir = new File(cacheDir, versionName + "_" + System.nanoTime() + "_staging");
-                contentsManager.extraContentFile(Uri.fromFile(wcpFile), stagingDir, new ContentsManager.OnInstallFinishedCallback() {
+                ContentsManager.OnInstallFinishedCallback done = new ContentsManager.OnInstallFinishedCallback() {
                     @Override
                     public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
-                        FileUtils.delete(finalWcpFile);
-                        FileUtils.delete(stagingDir);
-                        if (finalSavedPatternFile != null) FileUtils.delete(finalSavedPatternFile);
+                        FileUtils.delete(workDir);
                         activity.runOnUiThread(() -> llProgress.setVisibility(View.GONE));
                         com.winlator.cmod.core.ErrorReport.show(activity, "Installation failed", ContentsManager.describeFailure(reason, e));
                     }
 
                     @Override
                     public void onSucceed(ContentProfile profile) {
-                        if (profile.installedDirect) {
-                            // A Wine tarball without a profile is installed while it is unpacked.
-                            FileUtils.delete(finalWcpFile);
-                            if (finalSavedPatternFile != null) FileUtils.delete(finalSavedPatternFile);
-                            contentsManager.syncContents();
-                            activity.runOnUiThread(() -> {
-                                llProgress.setVisibility(View.GONE);
-                                AppUtils.showToast(activity, title + " installed successfully!");
-                                if (onInstalledCallback != null) onInstalledCallback.run();
-                                if (dialog != null && dialog.isShowing()) dialog.dismiss();
-                            });
-                            return;
-                        }
-                        contentsManager.finishInstallContent(profile, stagingDir, new ContentsManager.OnInstallFinishedCallback() {
-                            @Override
-                            public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
-                                FileUtils.delete(finalWcpFile);
-                                FileUtils.delete(stagingDir);
-                                if (finalSavedPatternFile != null) FileUtils.delete(finalSavedPatternFile);
-                                activity.runOnUiThread(() -> llProgress.setVisibility(View.GONE));
-                                com.winlator.cmod.core.ErrorReport.show(activity, "Installation failed", ContentsManager.describeFailure(reason, e));
-                            }
-
-                            @Override
-                            public void onSucceed(ContentProfile profile) {
-                                FileUtils.delete(finalWcpFile);
-
-                                // Cache container pattern to disk
-                                if (finalSavedPatternFile != null && finalSavedPatternFile.exists()) {
-                                    File patternsDir = new File(activity.getFilesDir(), "contents/patterns");
-                                    if (!patternsDir.exists()) patternsDir.mkdirs();
-                                    FileUtils.copy(finalSavedPatternFile, new File(patternsDir, versionName + "_container_pattern.tzst"));
-
-                                    File optDir = new File(activity.getFilesDir(), "imagefs/opt/" + versionName);
-                                    if (optDir.exists()) {
-                                        FileUtils.copy(finalSavedPatternFile, new File(optDir, "prefixPack.tzst"));
-                                        FileUtils.copy(finalSavedPatternFile, new File(optDir, "container_pattern.tzst"));
-                                    }
-
-                                    if (profile != null) {
-                                        File installDir = ContentsManager.getInstallDir(activity, profile);
-                                        if (installDir.exists()) {
-                                            FileUtils.copy(finalSavedPatternFile, new File(installDir, "prefixPack.tzst"));
-                                            FileUtils.copy(finalSavedPatternFile, new File(installDir, "container_pattern.tzst"));
-                                        }
-                                    }
-                                    FileUtils.delete(finalSavedPatternFile);
-                                }
-
-                                contentsManager.syncContents();
-                                activity.runOnUiThread(() -> {
-                                    llProgress.setVisibility(View.GONE);
-                                    AppUtils.showToast(activity, title + " installed successfully!");
-                                    if (onInstalledCallback != null) onInstalledCallback.run();
-                                    if (dialog != null && dialog.isShowing()) dialog.dismiss();
-                                });
-                            }
+                        FileUtils.delete(workDir);
+                        contentsManager.syncContents();
+                        activity.runOnUiThread(() -> {
+                            llProgress.setVisibility(View.GONE);
+                            AppUtils.showToast(activity, title + " installed successfully!");
+                            if (onInstalledCallback != null) onInstalledCallback.run();
+                            if (dialog != null && dialog.isShowing()) dialog.dismiss();
                         });
+                    }
+                };
+                contentsManager.extraContentFile(Uri.fromFile(wcpFile), stagingDir, Uri.parse(urlStr).getLastPathSegment(), new ContentsManager.OnInstallFinishedCallback() {
+                    @Override
+                    public void onFailed(ContentsManager.InstallFailedReason reason, Exception e) {
+                        done.onFailed(reason, e);
+                    }
+
+                    @Override
+                    public void onSucceed(ContentProfile profile) {
+                        // A Wine tarball without a profile is installed while it is unpacked.
+                        if (profile.installedDirect) done.onSucceed(profile);
+                        else contentsManager.finishInstallContent(profile, stagingDir, done);
                     }
                 });
 
             } catch (Exception e) {
                 Log.e(TAG, "Download error", e);
-                if (wcpFile != null) FileUtils.delete(wcpFile);
-                if (patternFile != null) FileUtils.delete(patternFile);
+                FileUtils.delete(workDir);
                 activity.runOnUiThread(() -> llProgress.setVisibility(View.GONE));
                 com.winlator.cmod.core.ErrorReport.show(activity, title + " not downloaded", describeDownloadError(e, urlStr));
             }
@@ -534,15 +461,22 @@ public class WineDownloader {
         return list;
     }
 
-    private static void deleteWineVersion(Context context, String verName) {
-        File optDir = new File(context.getFilesDir(), "imagefs/opt/" + verName);
-        if (optDir.exists()) FileUtils.delete(optDir);
-
-        File wineDir = new File(ContentsManager.getContentTypeDir(context, ContentProfile.ContentType.CONTENT_TYPE_WINE), verName);
-        if (wineDir.exists()) FileUtils.delete(wineDir);
-
-        File protonDir = new File(ContentsManager.getContentTypeDir(context, ContentProfile.ContentType.CONTENT_TYPE_PROTON), verName);
-        if (protonDir.exists()) FileUtils.delete(protonDir);
+    // Returns why it could not be removed, or null. Only a plain folder name, inside each of its three homes.
+    private static String deleteWineVersion(Context context, String verName) {
+        String problem = com.winlator.cmod.core.PathSafety.checkName(verName);
+        if (problem != null) return "Not a valid version name: " + problem;
+        File[] homes = {
+            new File(context.getFilesDir(), "imagefs/opt"),
+            ContentsManager.getContentTypeDir(context, ContentProfile.ContentType.CONTENT_TYPE_WINE),
+            ContentsManager.getContentTypeDir(context, ContentProfile.ContentType.CONTENT_TYPE_PROTON)
+        };
+        for (File home : homes) {
+            File dir = new File(home, verName);
+            if (!dir.exists() && !FileUtils.isSymlink(dir)) continue;
+            if (!com.winlator.cmod.core.PathSafety.isInside(home, dir) && !FileUtils.isSymlink(dir)) return dir + " is outside " + home + "; not removed.";
+            if (!FileUtils.delete(dir)) return "Could not remove " + dir + " (some files are still there).";
+        }
+        return null;
     }
 
     private interface DetailedProgressCallback {

@@ -89,16 +89,18 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         if (!box64Version.equals(container.getExtra("box64Version"))) {
             ContentProfile profile = contentsManager.getProfileByEntryName("Box64-" + box64Version);
             if (profile == null) profile = contentsManager.getProfileByEntryName("box64-" + box64Version);
-            boolean ok = true;
-            if (profile != null)
-                contentsManager.applyContent(profile);
+            boolean ok;
+            // An installed content reports its own problem (which files, why); the bundled archive is reported below.
+            boolean fromContents = profile != null;
+            if (fromContents)
+                ok = contentsManager.applyContent(profile);
             else
                 ok = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, "box64/box64-" + box64Version + ".tzst", rootDir);
             if (ok) {
                 container.putExtra("box64Version", box64Version);
                 container.saveData();
             }
-            else reportMissing("Box64 " + box64Version);
+            else if (!fromContents) reportMissing("Box64 " + box64Version);
         }
 
         // Set execute permissions for box64 just in case
@@ -134,31 +136,35 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         if (!wowbox64Version.equals(container.getExtra("box64Version"))) {
             ContentProfile profile = contentsManager.getProfileByEntryName("WOWBox64-" + wowbox64Version);
             if (profile == null) profile = contentsManager.getProfileByEntryName("wowbox64-" + wowbox64Version);
-            boolean ok = true;
-            if (profile != null)
-                contentsManager.applyContent(profile);
+            boolean ok;
+            // An installed content reports its own problem (which files, why); the bundled archive is reported below.
+            boolean fromContents = profile != null;
+            if (fromContents)
+                ok = contentsManager.applyContent(profile);
             else
                 ok = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, environment.getContext(), "wowbox64/wowbox64-" + wowbox64Version + ".tzst", system32dir);
             if (ok) {
                 container.putExtra("box64Version", wowbox64Version);
                 containerDataChanged = true;
             }
-            else reportMissing("WowBox64 " + wowbox64Version);
+            else if (!fromContents) reportMissing("WowBox64 " + wowbox64Version);
         }
 
         if (!fexcoreVersion.equals(container.getExtra("fexcoreVersion"))) {
             ContentProfile profile = contentsManager.getProfileByEntryName("FEXCore-" + fexcoreVersion);
             if (profile == null) profile = contentsManager.getProfileByEntryName("fexcore-" + fexcoreVersion);
-            boolean ok = true;
-            if (profile != null)
-                contentsManager.applyContent(profile);
+            boolean ok;
+            // An installed content reports its own problem (which files, why); the bundled archive is reported below.
+            boolean fromContents = profile != null;
+            if (fromContents)
+                ok = contentsManager.applyContent(profile);
             else
                 ok = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, environment.getContext(), "fexcore/fexcore-" + fexcoreVersion + ".tzst", system32dir);
             if (ok) {
                 container.putExtra("fexcoreVersion", fexcoreVersion);
                 containerDataChanged = true;
             }
-            else reportMissing("FEXCore " + fexcoreVersion);
+            else if (!fromContents) reportMissing("FEXCore " + fexcoreVersion);
         }
 
         // Re-stamp the shared FEX unixlib .so slot to match the effective FEXCore version

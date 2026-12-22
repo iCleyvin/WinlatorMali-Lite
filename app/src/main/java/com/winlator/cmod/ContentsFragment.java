@@ -88,9 +88,9 @@ public class ContentsFragment extends Fragment {
 
     @Override
     public void onDestroy() {
-        if (getContext() != null) {
-            FileUtils.clear(getContext().getCacheDir());
-        }
+        // Only this screen's unpacking folder, and not while a package from a file is still being installed from it.
+        // The whole cache used to go, and with it a log zip being shared or a shortcut icon being imported.
+        if (getContext() != null && !installingFromFile) ContentsManager.cleanTmpDir(getContext());
         super.onDestroy();
     }
 
@@ -719,6 +719,8 @@ public class ContentsFragment extends Fragment {
     }
 
     private boolean isExtracting = false;
+    // While a package picked from a file is being unpacked into the cache's contents_tmp.
+    private volatile boolean installingFromFile = false;
 
     @Override
     public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
@@ -727,6 +729,7 @@ public class ContentsFragment extends Fragment {
             try {
                 preloaderDialog.show(R.string.loading);
                 isExtracting = true;
+                installingFromFile = true;
                 java.util.concurrent.Executors.newSingleThreadExecutor().execute(() -> {
                     ContentsManager.OnInstallFinishedCallback callback = new ContentsManager.OnInstallFinishedCallback() {
                         @Override
@@ -768,7 +771,11 @@ public class ContentsFragment extends Fragment {
                         }
                     };
 
-                    manager.extraContentFile(data.getData(), callback);
+                    try {
+                        manager.extraContentFile(data.getData(), callback);
+                    } finally {
+                        installingFromFile = false;
+                    }
                 });
             } catch (Exception e) {
                 preloaderDialog.closeOnUiThread();
