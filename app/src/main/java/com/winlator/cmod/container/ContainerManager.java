@@ -274,7 +274,8 @@ public class ContainerManager {
 
     private Container createContainer(JSONObject data, ContentsManager contentsManager) {
         lastError = null;
-        layerWarnings.clear();
+        // This creation's own list of the layer's files left out (told once it is done).
+        List<String> layerWarnings = new ArrayList<>();
         File stagingDir = null;
         try {
             stagingDir = beginStaging();
@@ -294,7 +295,7 @@ public class ContainerManager {
 
             container.setWineVersion(data.getString("wineVersion"));
 
-            if (!extractContainerPatternFile(container, container.getWineVersion(), contentsManager, stagingDir, null)) {
+            if (!extractContainerPatternFile(container, container.getWineVersion(), contentsManager, stagingDir, null, layerWarnings)) {
                 return null;
             }
 
@@ -482,15 +483,12 @@ public class ContainerManager {
     // From Bannerlator: the Wine layer's PE files into the prefix. Creation never overwrites an existing file; the
     // in-place layer update (refreshCommonDlls) overwrites only files still carrying Wine's builtin marker.
     // Returns the files that could not be copied (empty when all were).
-    private List<String> extractCommonDlls(WineInfo wineInfo, String srcName, String dstName, File containerDir, OnExtractFileListener onExtractFileListener) {
+    private List<String> extractCommonDlls(WineInfo wineInfo, String srcName, String dstName, File containerDir, OnExtractFileListener onExtractFileListener, List<String> skipped) {
         List<String> failed = new ArrayList<>();
         if (wineInfo == null || wineInfo.path == null || wineInfo.path.isEmpty()) return failed;
-        copyLayerDlls(new File(wineInfo.path), wineInfo.isArm64EC(), srcName, dstName, containerDir, false, onExtractFileListener, failed, layerWarnings);
+        copyLayerDlls(new File(wineInfo.path), wineInfo.isArm64EC(), srcName, dstName, containerDir, false, onExtractFileListener, failed, skipped);
         return failed;
     }
-
-    // Files of the Wine layer left out of the last creation (not safe to copy), told once it is done.
-    private final List<String> layerWarnings = new ArrayList<>();
 
     // Winlator Mali Lite: "failed" gets the files that could not be written (the caller fails: a prefix missing its
     // Wine's DLLs breaks in ways that are hard to trace); "skipped" gets the layer's files that are not safe to copy
@@ -616,7 +614,8 @@ public class ContainerManager {
     // As in Bannerlator: the Wine/Proton layer's own prefix (a bundled <wineVersion>_container_pattern.tzst, else the
     // layer's prefixPack.txz), then that layer's PE files. No other version's pattern, no fabricated registry: a prefix
     // built from another Wine (or an arm64ec pattern under x86_64 Wine) misbehaves in ways that are hard to trace.
-    public boolean extractContainerPatternFile(Container container, String wineVersion, ContentsManager contentsManager, File containerDir, OnExtractFileListener onExtractFileListener) {
+    // "skipped" gets the layer's files left out as not safe to copy; it belongs to the one creation that passes it.
+    private boolean extractContainerPatternFile(Container container, String wineVersion, ContentsManager contentsManager, File containerDir, OnExtractFileListener onExtractFileListener, List<String> skipped) {
         WineInfo wineInfo = WineInfo.fromIdentifier(context, contentsManager, wineVersion);
         String containerPattern = wineVersion + "_container_pattern.tzst";
         // Each place a prefix can come from, with why it failed, so a failure names the real cause (a damaged
@@ -644,11 +643,11 @@ public class ContainerManager {
         if (result) {
             List<String> failed;
             if (wineInfo.isArm64EC())
-                failed = extractCommonDlls(wineInfo, "aarch64-windows", "system32", containerDir, onExtractFileListener); // arm64ec only
+                failed = extractCommonDlls(wineInfo, "aarch64-windows", "system32", containerDir, onExtractFileListener, skipped); // arm64ec only
             else
-                failed = extractCommonDlls(wineInfo, "x86_64-windows", "system32", containerDir, onExtractFileListener);
+                failed = extractCommonDlls(wineInfo, "x86_64-windows", "system32", containerDir, onExtractFileListener, skipped);
 
-            failed.addAll(extractCommonDlls(wineInfo, "i386-windows", "syswow64", containerDir, onExtractFileListener));
+            failed.addAll(extractCommonDlls(wineInfo, "i386-windows", "syswow64", containerDir, onExtractFileListener, skipped));
             // A prefix missing some of its Wine's DLLs breaks in ways that are hard to trace: the creation fails instead.
             if (!failed.isEmpty()) {
                 lastError = "Could not copy " + failed.size() + " of " + wineVersion + "'s DLLs into the container: "
