@@ -135,11 +135,66 @@ public class ContainerManager {
     // complete, settings file included. A creation cut short (the app closed, the phone died) leaves only a staging
     // folder, which the next start removes (StartupCleanup), and never a half-made container in the list.
     public static final String STAGING_PREFIX = ".creating-";
-    // Staging folders being written by this process, which the cleanup must not touch.
-    private static final java.util.Set<String> stagingInUse = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    // Written next to a staging folder (".creating-xuser-N.done") once its settings file is in, just before the folder
+    // is moved into place: only a staging folder with it is a finished container. A ".container" inside proves
+    // nothing, since a copy brings the original's in its first second; and being outside the folder, no copy of a
+    // container can ever carry the marker along.
+    public static final String DONE_SUFFIX = ".done";
+    // What the startup cleanup moves a leftover to before deleting it, so nobody can start using it meanwhile.
+    public static final String TRASH_PREFIX = ".trash-";
+    // Staging folders being written by this process, which the cleanup must not touch. Every check-and-act on staging
+    // folders (taking an id, recovering, moving one aside) holds this lock, so none of them can race another.
+    private static final java.util.Set<String> stagingInUse = new java.util.HashSet<>();
 
     public static boolean isStagingInUse(String name) {
-        return stagingInUse.contains(name);
+        synchronized (stagingInUse) {
+            return stagingInUse.contains(name);
+        }
+    }
+
+    private static File doneMarker(File stagingDir) {
+        return new File(stagingDir.getParentFile(), stagingDir.getName() + DONE_SUFFIX);
+    }
+
+    /** Whether a staging folder is a finished container that only missed its final move. */
+    public static boolean isStagingDone(File stagingDir) {
+        return doneMarker(stagingDir).isFile() && stagingDir.isDirectory() && new File(stagingDir, ".container").isFile();
+    }
+
+    /**
+     * For the startup cleanup: moves a staging folder nobody is using out of the way in one rename, so it can be
+     * deleted slowly without a new creation picking the same path. Returns the moved folder, or null when it is in use
+     * or could not be moved.
+     */
+    public static File moveStagingAside(File stagingDir) {
+        synchronized (stagingInUse) {
+            if (stagingInUse.contains(stagingDir.getName())) return null;
+            File trash = new File(stagingDir.getParentFile(), TRASH_PREFIX + stagingDir.getName() + "-" + System.nanoTime());
+            if (!stagingDir.renameTo(trash)) return null;
+            doneMarker(stagingDir).delete();
+            return trash;
+        }
+    }
+
+    /** For the startup cleanup: puts a finished staging folder in place. Returns why not, or null. */
+    public static String recoverStaging(File stagingDir, File containerDir) {
+        synchronized (stagingInUse) {
+            if (stagingInUse.contains(stagingDir.getName())) return stagingDir + " is in use.";
+            if (containerDir.exists()) return containerDir + " is already there.";
+            if (!stagingDir.renameTo(containerDir)) return "Could not move " + stagingDir + " to " + containerDir + ".";
+            doneMarker(stagingDir).delete();
+            return null;
+        }
+    }
+
+    /** For the startup cleanup: a done marker whose staging folder is gone (moved into place just before a crash). */
+    public static boolean removeStaleDoneMarker(File marker) {
+        synchronized (stagingInUse) {
+            String stagingName = marker.getName().substring(0, marker.getName().length() - DONE_SUFFIX.length());
+            File stagingDir = new File(marker.getParentFile(), stagingName);
+            if (stagingInUse.contains(stagingName) || stagingDir.exists()) return false;
+            return marker.delete();
+        }
     }
 
     public File getHomeDir() {
@@ -150,15 +205,31 @@ public class ContainerManager {
         return " (free space: " + com.winlator.cmod.core.StringUtils.formatBytes(homeDir.getUsableSpace()) + ")";
     }
 
-    private File beginStaging(int id) {
-        File stagingDir = new File(homeDir, STAGING_PREFIX + ImageFs.USER + "-" + id);
-        stagingInUse.add(stagingDir.getName());
-        if (stagingDir.exists()) FileUtils.delete(stagingDir);
+    // Takes a free id and its staging folder in one step, under the lock: two creations, or a creation and the startup
+    // cleanup, can never get the same folder.
+    private File beginStaging() {
+        File stagingDir;
+        synchronized (stagingInUse) {
+            int id = getNextContainerId();
+            stagingDir = new File(homeDir, STAGING_PREFIX + ImageFs.USER + "-" + id);
+            stagingInUse.add(stagingDir.getName());
+            // A marker left from an earlier container with this id would make this one look finished: gone first.
+            doneMarker(stagingDir).delete();
+        }
+        // A leftover with this name is not a finished container (getNextContainerId skips those): nobody needs it.
+        if (stagingDir.exists() && !FileUtils.delete(stagingDir)) {
+            lastError = "Could not remove the leftover " + stagingDir + freeSpaceNote();
+            return stagingDir;
+        }
         if (!stagingDir.mkdirs()) {
             lastError = "Could not create the folder " + stagingDir + freeSpaceNote();
-            return null;
+            return stagingDir;
         }
         return stagingDir;
+    }
+
+    private static int idOf(File stagingDir) {
+        return Integer.parseInt(stagingDir.getName().substring((STAGING_PREFIX + ImageFs.USER + "-").length()));
     }
 
     // Writes the settings file in the staging folder, then moves the folder into place in one step.
@@ -172,10 +243,18 @@ public class ContainerManager {
             lastError = containerDir + " already exists, so the new container was not put there.";
             return false;
         }
+        File marker = doneMarker(stagingDir);
+        problem = FileUtils.writeStringAtomically(marker, "");
+        if (problem != null) {
+            lastError = "Could not finish the container: " + problem;
+            return false;
+        }
         if (!stagingDir.renameTo(containerDir)) {
+            marker.delete();
             lastError = "Could not move " + stagingDir + " to " + containerDir;
             return false;
         }
+        marker.delete();
         container.setRootDir(containerDir);
         // The prefix's drive links come from the pattern's author (upstream's /data/data/com.winlator.cmod/...) or were
         // left out by the copy; they are rebuilt at every launch, and from here on they are this app's from the start.
@@ -187,14 +266,20 @@ public class ContainerManager {
         if (stagingDir == null) return;
         if (stagingDir.exists() && !FileUtils.delete(stagingDir))
             Log.e("ContainerManager", "Could not remove " + stagingDir + "; it is removed at the next start");
-        stagingInUse.remove(stagingDir.getName());
+        synchronized (stagingInUse) {
+            if (!stagingDir.exists()) doneMarker(stagingDir).delete();
+            stagingInUse.remove(stagingDir.getName());
+        }
     }
 
     private Container createContainer(JSONObject data, ContentsManager contentsManager) {
         lastError = null;
+        layerWarnings.clear();
         File stagingDir = null;
         try {
-            int id = getNextContainerId();
+            stagingDir = beginStaging();
+            if (lastError != null) return null;
+            int id = idOf(stagingDir);
             data.put("id", id);
 
             if (!data.has("name")) {
@@ -202,8 +287,6 @@ public class ContainerManager {
             }
 
             File containerDir = new File(homeDir, ImageFs.USER+"-"+id);
-            stagingDir = beginStaging(id);
-            if (stagingDir == null) return null;
 
             Container container = new Container(id, this);
             container.setRootDir(stagingDir);
@@ -220,10 +303,20 @@ public class ContainerManager {
             try (com.winlator.cmod.core.WineRegistryEditor registryEditor = new com.winlator.cmod.core.WineRegistryEditor(new File(stagingDir, ".wine/system.reg"))) {
                 registryEditor.setCreateKeyIfNotExist(true);
                 registryEditor.setDwordValue("Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", "EnableLUA", 0);
+                String problem = registryEditor.commit();
+                if (problem != null) {
+                    lastError = "Could not edit the new container's registry: " + problem + freeSpaceNote();
+                    return null;
+                }
             }
 
             if (!finishStaging(container, stagingDir, containerDir)) return null;
             loadContainers();
+            // Created, but some of the layer's files were left out (links out of it): said, not hidden.
+            if (!layerWarnings.isEmpty())
+                com.winlator.cmod.core.ErrorReport.report(context, "Container created without some Wine files",
+                    "These files of " + container.getWineVersion() + " were not copied into \"" + container.getName() + "\" because they are not safe to copy:\n"
+                        + String.join("\n", layerWarnings.subList(0, Math.min(12, layerWarnings.size()))) + (layerWarnings.size() > 12 ? "\n..." : ""));
             return container;
         } catch (Exception e) {
             Log.e("ContainerManager", "Could not create the container", e);
@@ -239,13 +332,14 @@ public class ContainerManager {
         lastError = null;
         File stagingDir = null;
         try {
-            int id = getNextContainerId();
+            stagingDir = beginStaging();
+            if (lastError != null) return;
+            int id = idOf(stagingDir);
             File dstDir = new File(homeDir, ImageFs.USER + "-" + id);
-            stagingDir = beginStaging(id);
-            if (stagingDir == null) return;
 
-            if (!FileUtils.copy(srcContainer.getRootDir(), stagingDir, file -> FileUtils.chmod(file, 0771))) {
-                lastError = "Could not copy " + srcContainer.getRootDir() + " to " + stagingDir + freeSpaceNote();
+            String problem = FileUtils.copyOrWhy(srcContainer.getRootDir(), stagingDir, file -> FileUtils.chmod(file, 0771));
+            if (problem != null) {
+                lastError = "Could not copy \"" + srcContainer.getName() + "\": " + problem + (problem.contains(" free)") ? "" : freeSpaceNote());
                 return;
             }
             Container dstContainer = copySettings(srcContainer, id, stagingDir);
@@ -278,11 +372,29 @@ public class ContainerManager {
     }
 
 
+    // The settings file goes last: until everything else is gone the container stays in the list, and the message
+    // says exactly what could not be removed.
     private void removeContainer(Container container) {
         lastError = null;
-        if (!FileUtils.delete(container.getRootDir()))
-            lastError = "Could not delete everything in " + container.getRootDir() + ": a file there is in use or cannot be removed. "
-                + "Close any game using it and try again.";
+        File root = container.getRootDir();
+        File config = container.getConfigFile();
+        String problem = null;
+        File[] children = root.listFiles();
+        if (children == null && root.exists()) problem = root + ": its contents could not be read";
+        if (children != null) {
+            for (File child : children) {
+                if (child.getName().equals(config.getName())) continue;
+                problem = FileUtils.deleteOrWhy(child);
+                if (problem != null) break;
+            }
+        }
+        if (problem == null) problem = FileUtils.deleteOrWhy(root);
+        if (problem != null) {
+            boolean kept = config.isFile();
+            lastError = "Could not remove " + problem + ".\n" + (kept
+                ? "\"" + container.getName() + "\" is still in the list with its settings, but some of its files may already be gone. Close any game using it and try again."
+                : "Its settings are gone, so it is no longer in the list; the rest is in " + root + ".");
+        }
         loadContainers();
     }
 
@@ -331,12 +443,19 @@ public class ContainerManager {
     }
 
     public int getNextContainerId() {
+        synchronized (stagingInUse) {
+            return nextContainerId();
+        }
+    }
+
+    private int nextContainerId() {
         int id = 1;
         while (true) {
-            File file = new File(homeDir, ImageFs.USER + "-" + id);
             String stagingName = STAGING_PREFIX + ImageFs.USER + "-" + id;
-            // A staging folder with a settings file is a finished container still to be moved into place: keep its id.
-            boolean stagingTaken = isStagingInUse(stagingName) || new File(homeDir, stagingName + "/.container").exists();
+            // A finished staging folder is a container still to be moved into place: keep its id. Checked before the
+            // container folder, so a move happening right now is seen on one side or the other.
+            boolean stagingTaken = isStagingInUse(stagingName) || isStagingDone(new File(homeDir, stagingName));
+            File file = new File(homeDir, ImageFs.USER + "-" + id);
             if (!file.exists() && !stagingTaken) return id;
             
             // Check if it's a "ghost" directory (exists but no config)
@@ -366,12 +485,18 @@ public class ContainerManager {
     private List<String> extractCommonDlls(WineInfo wineInfo, String srcName, String dstName, File containerDir, OnExtractFileListener onExtractFileListener) {
         List<String> failed = new ArrayList<>();
         if (wineInfo == null || wineInfo.path == null || wineInfo.path.isEmpty()) return failed;
-        copyLayerDlls(new File(wineInfo.path), wineInfo.isArm64EC(), srcName, dstName, containerDir, false, onExtractFileListener, failed);
+        copyLayerDlls(new File(wineInfo.path), wineInfo.isArm64EC(), srcName, dstName, containerDir, false, onExtractFileListener, failed, layerWarnings);
         return failed;
     }
 
-    // Winlator Mali Lite: a DLL that could not be copied is added to "failed" (name: reason), not skipped in silence.
-    static int copyLayerDlls(File layerDir, boolean arm64ec, String srcName, String dstName, File containerDir, boolean overwriteBuiltins, OnExtractFileListener onExtractFileListener, List<String> failed) {
+    // Files of the Wine layer left out of the last creation (not safe to copy), told once it is done.
+    private final List<String> layerWarnings = new ArrayList<>();
+
+    // Winlator Mali Lite: "failed" gets the files that could not be written (the caller fails: a prefix missing its
+    // Wine's DLLs breaks in ways that are hard to trace); "skipped" gets the layer's files that are not safe to copy
+    // (a link out of the layer, not a regular file), which are left out and reported, so a layer with one odd file
+    // still makes a container. Nothing is skipped in silence.
+    static int copyLayerDlls(File layerDir, boolean arm64ec, String srcName, String dstName, File containerDir, boolean overwriteBuiltins, OnExtractFileListener onExtractFileListener, List<String> failed, List<String> skipped) {
         File srcDir = new File(layerDir, "lib/wine/" + srcName);
         // The layer is a package: a folder on this path that is a link out of it (to "/", to "../../") is not read.
         if (srcDir.exists() && !com.winlator.cmod.core.PathSafety.isInside(layerDir, srcDir)) {
@@ -379,14 +504,18 @@ public class ContainerManager {
             return 0;
         }
 
-        File[] srcfiles = srcDir.listFiles(file -> file.isFile());
+        // Links too, even broken ones: they are copied as their file or reported below, never dropped unseen.
+        File[] srcfiles = srcDir.listFiles(file -> file.isFile() || FileUtils.isSymlink(file));
         if (srcfiles == null) return 0;
 
         int written = 0;
         for (File file : srcfiles) {
             String dllName = file.getName();
-            if (dllName.equals("iexplore.exe") && arm64ec && srcName.equals("aarch64-windows"))
+            if (dllName.equals("iexplore.exe") && arm64ec && srcName.equals("aarch64-windows")) {
+                // Upstream puts the i386 build here; a layer without one simply has no iexplore.exe in system32.
                 file = new File(layerDir, "lib/wine/i386-windows/iexplore.exe");
+                if (!file.exists() && !FileUtils.isSymlink(file)) continue;
+            }
             if (dllName.equals("tabtip.exe") || dllName.equals("icu.dll"))
                 continue;
             File dstFile = new File(containerDir, ".wine/drive_c/windows/" + dstName + "/" + dllName);
@@ -399,7 +528,7 @@ public class ContainerManager {
             }
             // Resolved, every folder on the way included: what leads out of the layer is not copied.
             if (!com.winlator.cmod.core.PathSafety.isInside(layerDir, file)) {
-                failed.add(dstName + "/" + dllName + ": leads out of the Wine layer, refused");
+                skipped.add(dstName + "/" + dllName + ": leads out of the Wine layer, not copied");
                 continue;
             }
             // A layer's link to another of its own files is copied as that file.
@@ -407,8 +536,12 @@ public class ContainerManager {
                 try {
                     file = file.getCanonicalFile();
                 } catch (java.io.IOException e) {
-                    // Left as the link: copyUntrusted names it.
+                    // Left as the link: refused just below.
                 }
+            }
+            if (FileUtils.isSymlink(file) || !file.isFile()) {
+                skipped.add(dstName + "/" + dllName + ": not a regular file in the Wine layer, not copied");
+                continue;
             }
             // The layer and the prefix both come from a package: no link in either is followed out of the container.
             List<String> problems = onExtractFileListener == null ? FileUtils.copyUntrusted(file, layerDir, dstFile, containerDir)
@@ -422,8 +555,8 @@ public class ContainerManager {
     /** Layer-update refresh of system32 + syswow64 from {@code layerDir}, as in Bannerlator. */
     public static int refreshCommonDlls(File layerDir, boolean arm64ec, File containerDir) {
         List<String> failed = new ArrayList<>();
-        int written = copyLayerDlls(layerDir, arm64ec, arm64ec ? "aarch64-windows" : "x86_64-windows", "system32", containerDir, true, null, failed);
-        written += copyLayerDlls(layerDir, arm64ec, "i386-windows", "syswow64", containerDir, true, null, failed);
+        int written = copyLayerDlls(layerDir, arm64ec, arm64ec ? "aarch64-windows" : "x86_64-windows", "system32", containerDir, true, null, failed, failed);
+        written += copyLayerDlls(layerDir, arm64ec, "i386-windows", "syswow64", containerDir, true, null, failed, failed);
         if (!failed.isEmpty())
             com.winlator.cmod.core.ErrorReport.addSessionProblem("Wine DLLs not updated in the container (" + failed.size() + "): "
                 + String.join(", ", failed.subList(0, Math.min(8, failed.size()))) + (failed.size() > 8 ? "..." : "")

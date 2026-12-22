@@ -102,6 +102,13 @@ public class ContainersFragment extends Fragment {
         return frameLayout;
     }
 
+    /** Reads the containers again: the startup cleanup may have just put an interrupted one in place. */
+    public void reloadContainers() {
+        if (manager == null || recyclerView == null || !isAdded()) return;
+        manager.loadContainers();
+        loadContainersList();
+    }
+
     private void loadContainersList() {
         ArrayList<Container> containers = manager.getContainers();
         recyclerView.setAdapter(new ContainersAdapter(containers));
