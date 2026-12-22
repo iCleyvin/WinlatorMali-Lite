@@ -204,11 +204,17 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
                     String base = new File(cf.target).getName();
                     if (base.equals("libarm64ecfex.so") || base.equals("libwow64fex.so")) {
                         File src = new File(installDir, cf.source);
-                        if (src.exists()) {
+                        if (src.exists() || FileUtils.isSymlink(src)) {
                             File dst = new File(soDir, base);
-                            FileUtils.copy(src, dst);
-                            FileUtils.chmod(dst, 0755);
-                            copied = true;
+                            // From the package's profile.json: only its own regular files, only into imagefs.
+                            java.util.List<String> problems = com.winlator.cmod.core.PathSafety.isInside(installDir, src)
+                                ? FileUtils.copyUntrusted(src, dst, environment.getImageFs().getRootDir())
+                                : java.util.Collections.singletonList(cf.source + ": outside the package's folder, refused");
+                            if (problems.isEmpty()) {
+                                FileUtils.chmod(dst, 0755);
+                                copied = true;
+                            }
+                            else com.winlator.cmod.core.ErrorReport.addSessionProblem("FEXCore " + fexcoreVersion + ": " + String.join(", ", problems));
                         }
                     }
                 }

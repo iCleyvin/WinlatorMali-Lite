@@ -567,6 +567,14 @@ public class ContentsManager {
             callback.onFailed(InstallFailedReason.ERROR_EXIST, new java.io.IOException(optDir + " is already there. Remove that version in Contents first."));
             return;
         }
+        // Moved, not copied: a copy left out the tarball's own links (lib/*.so -> ...), and a move keeps them as they are.
+        optDir.getParentFile().mkdirs();
+        if (srcDir.renameTo(optDir)) {
+            profile.installedDirect = true;
+            profile.installDir = optDir;
+            callback.onSucceed(profile);
+            return;
+        }
         optDir.mkdirs();
 
         if (FileUtils.copy(srcDir, optDir)) {
@@ -602,27 +610,20 @@ public class ContentsManager {
         File rootDir = new File(context.getFilesDir(), "imagefs");
         List<String> failed = new ArrayList<>();
 
+        // Everything here comes from the package: its own links are never followed nor copied (FileUtils.copyUntrusted),
+        // and nothing is written outside imagefs, links in the prefix resolved.
         if (profile.fileList != null && !profile.fileList.isEmpty()) {
             for (ContentProfile.ContentFile file : profile.fileList) {
                 if (file.source == null || file.target == null) continue;
                 File src = new File(installDir, file.source);
-                String targetPath = getPathFromTemplate(file.target);
-                File dst = new File(targetPath);
+                File dst = new File(getPathFromTemplate(file.target));
                 // The names come from the package's profile.json: "../" or an absolute path must not reach anything else.
-                // The target's folder is checked, not the target: that may be a link to Wine's own DLL, replaced below.
-                File dstParent = dst.getAbsoluteFile().getParentFile();
-                if (!com.winlator.cmod.core.PathSafety.isInside(installDir, src) || dstParent == null
-                    || !com.winlator.cmod.core.PathSafety.isInside(rootDir, new File(dstParent, "x")) || dst.getName().equals("..")) {
-                    failed.add(file.source + " -> " + file.target + " (outside its folder, refused)");
+                if (!com.winlator.cmod.core.PathSafety.isInside(installDir, src)) {
+                    failed.add(file.source + ": outside the package's folder, refused");
                     continue;
                 }
-                if (src.exists()) {
-                    File parent = dst.getParentFile();
-                    if (parent != null && !parent.exists()) parent.mkdirs();
-                    // Replaced, not written into: the old file may be a link to Wine's own copy of the DLL.
-                    dst.delete();
-                    if (!FileUtils.copy(src, dst)) failed.add(dst.getName());
-                }
+                if (!src.exists() && !FileUtils.isSymlink(src)) continue;
+                failed.addAll(FileUtils.copyUntrusted(src, dst, rootDir));
             }
         } else {
             // Fallback for directory structures without explicit profile file lists
@@ -634,43 +635,31 @@ public class ContentsManager {
                 // Check x64 / x86 / x32 subfolders
                 File x64Dir = new File(installDir, "x64");
                 File x32Dir = new File(installDir, "x32");
-                if (!x32Dir.exists()) x32Dir = new File(installDir, "x86");
+                if (!x32Dir.exists() && !FileUtils.isSymlink(x32Dir)) x32Dir = new File(installDir, "x86");
 
-                if (x64Dir.exists() && x64Dir.isDirectory()) {
-                    if (!sys32.exists()) sys32.mkdirs();
-                    if (!FileUtils.copy(x64Dir, sys32)) failed.add("x64 -> system32");
-                }
-                if (x32Dir.exists() && x32Dir.isDirectory()) {
-                    if (!syswow64.exists()) syswow64.mkdirs();
-                    if (!FileUtils.copy(x32Dir, syswow64)) failed.add(x32Dir.getName() + " -> syswow64");
-                }
+                if (x64Dir.exists() || FileUtils.isSymlink(x64Dir)) failed.addAll(FileUtils.copyUntrusted(x64Dir, sys32, rootDir));
+                if (x32Dir.exists() || FileUtils.isSymlink(x32Dir)) failed.addAll(FileUtils.copyUntrusted(x32Dir, syswow64, rootDir));
 
                 // If DLLs are placed directly in the install directory root
                 File[] rootFiles = installDir.listFiles();
                 if (rootFiles != null) {
                     for (File f : rootFiles) {
-                        if (f.isFile() && f.getName().toLowerCase().endsWith(".dll")) {
-                            if (!sys32.exists()) sys32.mkdirs();
-                            if (!syswow64.exists()) syswow64.mkdirs();
-                            if (!FileUtils.copy(f, new File(sys32, f.getName()))) failed.add("system32/" + f.getName());
-                            if (!FileUtils.copy(f, new File(syswow64, f.getName()))) failed.add("syswow64/" + f.getName());
-                        }
+                        if (!f.getName().toLowerCase().endsWith(".dll") || f.isDirectory() && !FileUtils.isSymlink(f)) continue;
+                        failed.addAll(FileUtils.copyUntrusted(f, new File(sys32, f.getName()), rootDir));
+                        failed.addAll(FileUtils.copyUntrusted(f, new File(syswow64, f.getName()), rootDir));
                     }
                 }
             } else if (profile.type == ContentProfile.ContentType.CONTENT_TYPE_BOX64) {
                 File box64Bin = new File(installDir, "box64");
-                if (box64Bin.exists()) {
-                    if (!binDir.exists()) binDir.mkdirs();
+                if (box64Bin.exists() || FileUtils.isSymlink(box64Bin)) {
                     File dst = new File(binDir, "box64");
-                    if (FileUtils.copy(box64Bin, dst)) FileUtils.chmod(dst, 0755);
-                    else failed.add("box64");
+                    List<String> problems = FileUtils.copyUntrusted(box64Bin, dst, rootDir);
+                    if (problems.isEmpty()) FileUtils.chmod(dst, 0755);
+                    failed.addAll(problems);
                 }
             } else if (profile.type == ContentProfile.ContentType.CONTENT_TYPE_WOWBOX64) {
                 File wowDll = new File(installDir, "wowbox64.dll");
-                if (wowDll.exists()) {
-                    if (!sys32.exists()) sys32.mkdirs();
-                    if (!FileUtils.copy(wowDll, new File(sys32, "wowbox64.dll"))) failed.add("wowbox64.dll");
-                }
+                if (wowDll.exists() || FileUtils.isSymlink(wowDll)) failed.addAll(FileUtils.copyUntrusted(wowDll, new File(sys32, "wowbox64.dll"), rootDir));
             }
         }
 

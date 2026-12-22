@@ -206,24 +206,29 @@ public abstract class FileUtils {
         return copy(srcFile, dstFile, null);
     }
 
+    // Links in the source are skipped; a link at a target is replaced, never written through. A folder copy goes on
+    // past a file that fails and returns false at the end, so callers can tell (it used to report success).
     public static boolean copy(File srcFile, File dstFile, Callback<File> callback) {
         if (isSymlink(srcFile)) return true;
         if (srcFile.isDirectory()) {
-            if (!dstFile.exists() && !dstFile.mkdirs()) return false;
+            if (isSymlink(dstFile)) dstFile.delete();
+            if (!dstFile.isDirectory() && !dstFile.mkdirs()) return false;
             if (callback != null) callback.call(dstFile);
 
+            boolean all = true;
             String[] filenames = srcFile.list();
-            if (filenames != null) {
-                for (String filename : filenames) {
-                    if (!copy(new File(srcFile, filename), new File(dstFile, filename), callback)) {
-                        Log.e(TAG, "Failed to copy directory: " + srcFile.getAbsolutePath());
-                        // Continue copying other files even if one fails
-                    }
+            if (filenames == null) return false;
+            for (String filename : filenames) {
+                if (!copy(new File(srcFile, filename), new File(dstFile, filename), callback)) {
+                    Log.e(TAG, "Failed to copy " + new File(srcFile, filename));
+                    all = false;
                 }
             }
+            return all;
         } else {
             File parent = dstFile.getParentFile();
             if (!srcFile.exists() || (parent != null && !parent.exists() && !parent.mkdirs())) return false;
+            if (isSymlink(dstFile)) dstFile.delete();
 
             try (FileChannel inChannel = (new FileInputStream(srcFile)).getChannel();
                  FileChannel outChannel = (new FileOutputStream(dstFile)).getChannel()) {
@@ -232,13 +237,74 @@ public abstract class FileUtils {
                 if (callback != null) callback.call(dstFile);
                 return dstFile.exists();
             } catch (IOException e) {
-                e.printStackTrace();
                 Log.e(TAG, "Failed to copy file: " + srcFile.getAbsolutePath() + " to " + dstFile.getAbsolutePath(), e);
-                // Log error but don't return false, so we skip this file and continue with others
-                return true;
+                return false;
             }
         }
-        return true;
+    }
+
+    /**
+     * Winlator Mali Lite: copies a file or folder that came from a package (a .wcp, a download) to dst, which must end
+     * up inside dstRoot. No link in the source is followed or copied; a link at a target file is replaced, not
+     * written through; and every target is checked, links resolved, to be inside dstRoot before anything is written
+     * (a folder link that stays inside, such as home/xuser, is kept).
+     * Returns what could not be copied ("path: why"); empty when everything was.
+     */
+    public static java.util.List<String> copyUntrusted(File src, File dst, File dstRoot) {
+        java.util.List<String> failed = new java.util.ArrayList<>();
+        copyUntrusted(src, dst, dstRoot, src.getName(), failed);
+        return failed;
+    }
+
+    private static void copyUntrusted(File src, File dst, File dstRoot, String name, java.util.List<String> failed) {
+        if (isSymlink(src)) {
+            failed.add(name + ": is a link in the package, not copied");
+            return;
+        }
+        boolean folder = src.isDirectory();
+        if (!folder && !src.isFile()) {
+            failed.add(name + ": not a regular file" + (src.exists() ? "" : " (missing)"));
+            return;
+        }
+        // Checked before anything is created: mkdirs through a link would already have written outside.
+        if (!PathSafety.isInside(dstRoot, new File(folder ? dst : dst.getAbsoluteFile().getParentFile(), "x"))) {
+            failed.add(name + ": its target " + dst + " leads out of " + dstRoot + ", not copied");
+            return;
+        }
+        if (folder) {
+            if (!dst.isDirectory() && !dst.mkdirs()) {
+                failed.add(name + ": could not create " + dst);
+                return;
+            }
+            String[] names = src.list();
+            if (names == null) {
+                failed.add(name + ": could not be read");
+                return;
+            }
+            for (String child : names) copyUntrusted(new File(src, child), new File(dst, child), dstRoot, name + "/" + child, failed);
+            return;
+        }
+        File parent = dst.getAbsoluteFile().getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            failed.add(name + ": could not create " + parent);
+            return;
+        }
+        if (isSymlink(dst)) dst.delete();
+        else if (dst.isDirectory()) {
+            failed.add(name + ": a folder is in the way at " + dst);
+            return;
+        }
+        try (FileInputStream in = new FileInputStream(src); FileOutputStream out = new FileOutputStream(dst)) {
+            FileChannel inChannel = in.getChannel(), outChannel = out.getChannel();
+            long size = inChannel.size();
+            for (long done = 0; done < size; ) {
+                long n = inChannel.transferTo(done, size - done, outChannel);
+                if (n <= 0) throw new IOException("the copy stopped at " + done + " of " + size + " bytes");
+                done += n;
+            }
+        } catch (IOException e) {
+            failed.add(name + ": " + describeWriteFailure(dst, e));
+        }
     }
 
 

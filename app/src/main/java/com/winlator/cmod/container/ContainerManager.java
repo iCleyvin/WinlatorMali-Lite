@@ -392,8 +392,19 @@ public class ContainerManager {
                 dstFile = onExtractFileListener.onExtractFile(dstFile, 0);
                 if (dstFile == null) continue;
             }
-            if (FileUtils.copy(file, dstFile)) written++;
-            else failed.add(dstName + "/" + dllName);
+            // A layer's link to another of its own files is copied as that file; any other link is refused below.
+            if (FileUtils.isSymlink(file) && com.winlator.cmod.core.PathSafety.isInside(layerDir, file)) {
+                try {
+                    file = file.getCanonicalFile();
+                } catch (java.io.IOException e) {
+                    // Left as the link: copyUntrusted names it.
+                }
+            }
+            // The layer and the prefix both come from a package: no link in either is followed out of the container.
+            List<String> problems = onExtractFileListener == null ? FileUtils.copyUntrusted(file, dstFile, containerDir)
+                : FileUtils.copy(file, dstFile) ? java.util.Collections.emptyList() : java.util.Collections.singletonList(dllName);
+            if (problems.isEmpty()) written++;
+            else failed.add(dstName + "/" + String.join(", ", problems));
         }
         return written;
     }
