@@ -977,7 +977,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             tail.awaitReaders(300);
         String crashLine = tail != null ? tail.crashLine() : null;
         com.winlator.cmod.core.SessionEnd.Kind kind = com.winlator.cmod.core.SessionEnd.classify(
-            userRequestedExit, startError != null, firstWindowShown, status, crashLine != null);
+            userRequestedExit, startError != null, firstWindowShown, status, crashLine != null, gameEndWatcher.neverSawProgram());
         if (kind == com.winlator.cmod.core.SessionEnd.Kind.NONE) return;
         // The program's last lines may still be on their way to the tail: let them in before saying what it printed.
         if (tail != null) {
@@ -989,6 +989,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             case NOT_STARTED:
                 title = getString(R.string.error_game_not_started);
                 detail = startError;
+                break;
+            case NEVER_RAN:
+                title = getString(R.string.error_game_not_started);
+                detail = getString(R.string.error_program_never_ran, shortcut != null ? shortcut.path : "");
                 break;
             case ENDED_BEFORE_WINDOW:
             case KILLED:

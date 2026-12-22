@@ -6,6 +6,8 @@ public final class SessionEnd {
         /** Nothing to say: the player asked to leave, or the game closed normally after showing its window. */
         NONE,
         NOT_STARTED,
+        /** Wine started, but no program was ever seen in the session: its file is gone, or it ended at once. */
+        NEVER_RAN,
         ENDED_BEFORE_WINDOW,
         KILLED,
         /**
@@ -17,9 +19,10 @@ public final class SessionEnd {
 
     private SessionEnd() {}
 
-    public static Kind classify(boolean userRequestedExit, boolean startError, boolean firstWindowShown, int status, boolean crashed) {
+    public static Kind classify(boolean userRequestedExit, boolean startError, boolean firstWindowShown, int status, boolean crashed, boolean neverRan) {
         if (userRequestedExit) return Kind.NONE;
         if (startError) return Kind.NOT_STARTED;
+        if (neverRan && !crashed) return Kind.NEVER_RAN;
         if (!firstWindowShown) return Kind.ENDED_BEFORE_WINDOW;
         if (status < 0 || status > 128) return Kind.KILLED;
         return crashed ? Kind.CRASHED : Kind.NONE;

@@ -21,7 +21,7 @@ public final class GameEndWatcher {
 
     private final HandlerThread thread = new HandlerThread("GameEndWatcher", Process.THREAD_PRIORITY_BACKGROUND);
     private Handler handler;
-    private boolean programSeen = false;
+    private volatile boolean programSeen = false;
     private long emptySince = 0;
     private volatile boolean closing = false;
     private volatile boolean stopped = false;
@@ -51,6 +51,11 @@ public final class GameEndWatcher {
     /** True once this watcher is closing the session, whose exit code then says nothing about the game. */
     public boolean isClosing() {
         return closing;
+    }
+
+    /** True when it is closing a session in which no program was ever seen. */
+    public boolean neverSawProgram() {
+        return closing && !programSeen;
     }
 
     private final Runnable look = this::look;

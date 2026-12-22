@@ -759,6 +759,7 @@ E.g. <b>META</b> for <i>META key</i>, \n
     <string name="error_no_window_wine_running">Wine is still running: the game may still be loading (a container\'s first start can take a few minutes). If it never shows, exit from the menu and try another DXVK, graphics driver or Box64 preset.</string>
     <string name="error_no_window_wine_gone">Wine is no longer running: the game closed before showing anything.</string>
     <string name="error_game_not_started">The game could not be started</string>
+    <string name="error_program_never_ran">Wine started, but this program was never seen running:\n%1$s\nCheck that the file is still there, with the same name, and that the container\'s drives still point to its folder. If it is there, it closed as soon as it started.</string>
     <string name="error_game_ended_before_window">The game closed before showing anything</string>
     <string name="error_game_killed">The game stopped unexpectedly</string>
     <string name="error_game_crashed">The game crashed</string>
