@@ -66,7 +66,7 @@ public class Container {
     private String cpuListWoW64;
     private String desktopTheme = WineThemeManager.DEFAULT_DESKTOP_THEME;
     private String fexcoreVersion;
-    private String fexcorePreset = FEXCorePreset.INTERMEDIATE;
+    private String fexcorePreset = FEXCorePreset.DEFAULT;
     private String box64Preset = Box64Preset.COMPATIBILITY;
     private boolean ramBoosterEnabled = false;
     private boolean ramBoosterToastEnabled = true;
@@ -523,6 +523,8 @@ public class Container {
         wineVersion = WineInfo.MAIN_WINE_VERSION.identifier();
         dxwrapperConfig = "";
         checkObsoleteOrMissingProperties(data);
+        // A .container saved before it had a FEX preset ran with Intermediate, the default of then: it keeps it.
+        if (!data.has("fexcorePreset")) fexcorePreset = FEXCorePreset.INTERMEDIATE;
 
         for (Iterator<String> it = data.keys(); it.hasNext(); ) {
             String key = it.next();

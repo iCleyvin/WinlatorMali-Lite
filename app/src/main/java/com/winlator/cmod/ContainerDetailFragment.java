@@ -398,7 +398,7 @@ public class ContainerDetailFragment extends Fragment {
         FEXCoreManager.loadFEXCoreVersion(context, contentsManager, sFEXCoreVersion, isEditMode() ? container.getFEXCoreVersion() : DefaultVersion.FEXCORE);
 
         final Spinner sFEXCorePreset = view.findViewById(R.id.SFEXCorePreset);
-        FEXCorePresetManager.loadSpinner(sFEXCorePreset, isEditMode() ? container.getFEXCorePreset() : preferences.getString("fexcore_preset", FEXCorePreset.INTERMEDIATE));
+        FEXCorePresetManager.loadSpinner(sFEXCorePreset, isEditMode() ? container.getFEXCorePreset() : preferences.getString("fexcore_preset", FEXCorePreset.DEFAULT));
 
         final CheckBox cbRamBooster = view.findViewById(R.id.CBRamBooster);
         final CheckBox cbRamBoosterToast = view.findViewById(R.id.CBRamBoosterToast);

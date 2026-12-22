@@ -655,7 +655,7 @@ public class SettingsFragment extends Fragment {
         final Context context = getContext();
 
         Callback<String> updateSpinner = (String prefix) -> {
-            FEXCorePresetManager.loadSpinner(sFEXCorePreset, preferences.getString(prefix + "_preset", FEXCorePreset.COMPATIBILITY));
+            FEXCorePresetManager.loadSpinner(sFEXCorePreset, preferences.getString(prefix + "_preset", FEXCorePreset.DEFAULT));
         };
 
         Callback<String> onAddPreset = (String prefix) -> {
@@ -820,7 +820,7 @@ public class SettingsFragment extends Fragment {
                             Spinner sFEXCorePreset = getView().findViewById(R.id.SFEXCorePreset);
                             InputStream is = getActivity().getContentResolver().openInputStream(uri);
                             FEXCorePresetManager.importPreset( getContext(), is);
-                            FEXCorePresetManager.loadSpinner(sFEXCorePreset, preferences.getString("fexcore_preset", FEXCorePreset.INTERMEDIATE));
+                            FEXCorePresetManager.loadSpinner(sFEXCorePreset, preferences.getString("fexcore_preset", FEXCorePreset.DEFAULT));
                         } catch (FileNotFoundException e) {
                         }
                         break;

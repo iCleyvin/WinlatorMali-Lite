@@ -54,6 +54,10 @@ public class FEXCorePresetManager {
             envVars.put("FEX_X87REDUCEDPRECISION", "0");
             envVars.put("FEX_MULTIBLOCK", "1");
         }
+        else if (id.equals(FEXCorePreset.INTERMEDIATE_X87)) {
+            envVars = getEnvVars(context, FEXCorePreset.INTERMEDIATE);
+            envVars.put("FEX_X87REDUCEDPRECISION", "1");
+        }
         else if (id.equals(FEXCorePreset.PERFORMANCE)) {
             envVars.put("FEX_TSOENABLED", "0");
             envVars.put("FEX_VECTORTSOENABLED", "0");
@@ -113,6 +117,7 @@ public class FEXCorePresetManager {
         presets.add(new FEXCorePreset(FEXCorePreset.STABILITY, context.getString(R.string.stability)));
         presets.add(new FEXCorePreset(FEXCorePreset.COMPATIBILITY, context.getString(R.string.compatibility)));
         presets.add(new FEXCorePreset(FEXCorePreset.INTERMEDIATE, context.getString(R.string.intermediate)));
+        presets.add(new FEXCorePreset(FEXCorePreset.INTERMEDIATE_X87, context.getString(R.string.intermediate_x87)));
         presets.add(new FEXCorePreset(FEXCorePreset.PERFORMANCE, context.getString(R.string.performance)));
         presets.add(new FEXCorePreset(FEXCorePreset.PERFORMANCE_X87_OFF, context.getString(R.string.performance_x87_off)));
         presets.add(new FEXCorePreset(FEXCorePreset.PERFORMANCE_TSO, context.getString(R.string.performance_tso)));

@@ -193,6 +193,7 @@
     <string name="stability">Stability</string>
     <string name="compatibility">Compatibility</string>
     <string name="intermediate">Intermediate</string>
+    <string name="intermediate_x87">Intermediate + fast x87</string>
     <string name="performance">Performance</string>
     <string name="performance_x87_off">Performance (X86 REDUCED PRECISION OFF)</string>
     <string name="performance_tso">Performance (TSO)</string>

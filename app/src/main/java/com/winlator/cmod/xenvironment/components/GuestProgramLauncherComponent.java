@@ -51,7 +51,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private EnvVars envVars;
     private WineInfo wineInfo;
     private String box64Preset = Box64Preset.COMPATIBILITY;
-    private String fexcorePreset = FEXCorePreset.INTERMEDIATE;
+    private String fexcorePreset = FEXCorePreset.DEFAULT;
     private Callback<Integer> terminationCallback;
     // Winlator Mali Lite: the guest's last output lines and why it could not start, to explain a session that ends.
     private final com.winlator.cmod.core.OutputTail outputTail = new com.winlator.cmod.core.OutputTail(40);
