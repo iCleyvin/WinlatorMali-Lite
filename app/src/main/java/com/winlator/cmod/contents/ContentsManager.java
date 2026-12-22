@@ -814,15 +814,19 @@ public class ContentsManager {
             return;
         }
         if (installPath.exists()) {
-            // The same package (type, name and build) installed before, whatever name the catalog gave it: not a failure.
-            if (isSamePackage(new File(installPath, PROFILE_NAME), profile)) {
+            // The same package installed before, whatever name the catalog gave it: not a failure. Only profile.json is
+            // compared (this runs on the screen's thread): type, name and build, then all the rest of it.
+            PackageMatch match = comparePackages(new File(installPath, PROFILE_NAME), new File(stagingDir, PROFILE_NAME));
+            if (match == PackageMatch.SAME) {
                 FileUtils.delete(stagingDir);
                 profile.installDir = installPath;
                 profile.alreadyInstalled = true;
                 callback.onSucceed(profile);
                 return;
             }
-            callback.onFailed(InstallFailedReason.ERROR_EXIST, new java.io.IOException(installPath + " is already there. Remove that version in Contents first."));
+            callback.onFailed(InstallFailedReason.ERROR_EXIST, new java.io.IOException(match == PackageMatch.DIFFERENT_CONTENT
+                ? "A different " + profile.verName + " (same name and build) is already installed in " + installPath + ". Remove it in Contents first to replace it."
+                : installPath + " is already there. Remove that version in Contents first."));
             return;
         }
         if (!keepOnlyInnerLinks(stagingDir, profile, callback)) return;
@@ -842,12 +846,47 @@ public class ContentsManager {
         callback.onSucceed(profile);
     }
 
-    /** Whether the profile.json at installedProfile names the same package as profile: type, name and build. */
-    boolean isSamePackage(File installedProfile, ContentProfile profile) {
-        if (!installedProfile.isFile()) return false;
-        ContentProfile installed = readProfile(installedProfile);
-        return installed != null && installed.type != null && installed.type == profile.type
-            && installed.verName != null && installed.verName.equals(profile.verName) && installed.verCode == profile.verCode;
+    enum PackageMatch { OTHER, SAME, DIFFERENT_CONTENT }
+
+    /**
+     * How the installed package's profile.json compares with the one of a package about to be installed: OTHER when
+     * type, name or build differ (or one cannot be read), SAME when the whole profile.json is the same (description,
+     * file list and all, in any key order), DIFFERENT_CONTENT when only type, name and build match: two builds that
+     * share a name ("Wine 9.20-x86_64" build 0 from two sources) are not taken for each other.
+     */
+    PackageMatch comparePackages(File installedProfile, File stagedProfile) {
+        if (!installedProfile.isFile() || !stagedProfile.isFile()) return PackageMatch.OTHER;
+        ContentProfile installed = readProfile(installedProfile), staged = readProfile(stagedProfile);
+        if (installed == null || staged == null || installed.type == null || installed.type != staged.type
+            || installed.verName == null || !installed.verName.equals(staged.verName) || installed.verCode != staged.verCode)
+            return PackageMatch.OTHER;
+        try {
+            Object a = new org.json.JSONTokener(FileUtils.readString(installedProfile)).nextValue();
+            Object b = new org.json.JSONTokener(FileUtils.readString(stagedProfile)).nextValue();
+            return canonical(a).equals(canonical(b)) ? PackageMatch.SAME : PackageMatch.DIFFERENT_CONTENT;
+        } catch (Exception e) {
+            return PackageMatch.DIFFERENT_CONTENT;
+        }
+    }
+
+    // A JSON value as text with its keys sorted, so two equal profiles compare equal whatever their layout.
+    private static String canonical(Object value) throws org.json.JSONException {
+        if (value instanceof JSONObject) {
+            JSONObject object = (JSONObject) value;
+            java.util.TreeSet<String> keys = new java.util.TreeSet<>();
+            for (java.util.Iterator<String> it = object.keys(); it.hasNext(); ) keys.add(it.next());
+            StringBuilder sb = new StringBuilder("{");
+            for (String key : keys) sb.append(JSONObject.quote(key)).append(':').append(canonical(object.get(key))).append(',');
+            return sb.append('}').toString();
+        }
+        if (value instanceof JSONArray) {
+            JSONArray array = (JSONArray) value;
+            StringBuilder sb = new StringBuilder("[");
+            for (int i = 0; i < array.length(); i++) sb.append(canonical(array.get(i))).append(',');
+            return sb.append(']').toString();
+        }
+        if (value instanceof String) return JSONObject.quote((String) value);
+        return String.valueOf(value);
     }
 
     public ContentProfile readProfile(File file) {
