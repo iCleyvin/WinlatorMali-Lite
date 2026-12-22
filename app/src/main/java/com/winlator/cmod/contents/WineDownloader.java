@@ -540,7 +540,9 @@ public class WineDownloader {
 
     // Wine Packages Adapter
     private static class WinePackageAdapter extends ArrayAdapter<CloudWineOption> {
-        private final List<String> installedVersions;
+        // Installed names in lower case, with the typed names of Contents folders: a catalog entry is installed only
+        // when its own name is one of them, exactly ("proton-9.0" must not pass for "proton-9.0-arm64ec").
+        private final java.util.Set<String> installedVersions;
         private final CuratedCallback onAction;
 
         public interface CuratedCallback {
@@ -555,13 +557,14 @@ public class WineDownloader {
 
         // A package installed into Contents keeps its folder as "<version>-<build>" ("9.0-arm64ec-0"), while the
         // catalog calls it "proton-9.0-arm64ec": its typed name is added so the two meet.
-        private static List<String> withTypedNames(Context context, List<String> installed) {
-            List<String> names = new ArrayList<>(installed);
+        private static java.util.Set<String> withTypedNames(Context context, List<String> installed) {
+            java.util.Set<String> names = new java.util.HashSet<>();
+            for (String name : installed) names.add(name.toLowerCase(Locale.ROOT));
             for (ContentProfile.ContentType type : new ContentProfile.ContentType[]{ContentProfile.ContentType.CONTENT_TYPE_PROTON, ContentProfile.ContentType.CONTENT_TYPE_WINE}) {
                 String prefix = type == ContentProfile.ContentType.CONTENT_TYPE_PROTON ? "proton-" : "wine-";
                 for (String name : installed) {
                     if (name.startsWith(prefix) || !new File(ContentsManager.getContentTypeDir(context, type), name).isDirectory()) continue;
-                    names.add(prefix + name.replaceFirst("-\\d+$", ""));
+                    names.add((prefix + name.replaceFirst("-\\d+$", "")).toLowerCase(Locale.ROOT));
                 }
             }
             return names;
@@ -587,14 +590,12 @@ public class WineDownloader {
 
             // A download from this very address whose folder is still there is installed, whatever the names say.
             boolean isInstalled = ContentsManager.installedFrom(getContext(), item.runtimeUrl) != null;
-            // Names compared without case: a Wine installed without a profile is kept in lower case (wine-/proton-...).
-            String target = item.targetVersionName.toLowerCase(Locale.ROOT);
-            for (String installedName : isInstalled ? java.util.Collections.<String>emptyList() : installedVersions) {
-                String inst = installedName.toLowerCase(Locale.ROOT);
-                if (!target.isEmpty() && !inst.isEmpty() && (inst.equals(target) || inst.contains(target) || target.contains(inst))) {
-                    isInstalled = true;
-                    break;
-                }
+            // Else by name, without case and exactly; a name that says what it is ("GE-Proton10-34") also as the
+            // folder a tarball of it is installed into ("proton-ge-proton10-34").
+            if (!isInstalled) {
+                String target = item.targetVersionName.toLowerCase(Locale.ROOT);
+                isInstalled = installedVersions.contains(target) || ((target.contains("proton") || target.contains("wine"))
+                    && installedVersions.contains(ContentsManager.wineFolderName(target)));
             }
 
             if (isInstalled) {
