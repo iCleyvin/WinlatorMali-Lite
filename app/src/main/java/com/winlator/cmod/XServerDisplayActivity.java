@@ -2806,14 +2806,18 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         syswow64dlls = new File(imageFs.getWinePath() + "/lib/wine/i386-windows");
 
 
+        // Wine is a package too: only its own files (no folder or link on the way leading out of it), only into imagefs.
+        File wineDir = new File(imageFs.getWinePath());
+        java.util.List<String> failed = new java.util.ArrayList<>();
         for (String dll : dlls) {
-            File srcFile = new File(system32dlls, dll);
-            File dstFile = new File(windowsDir, "system32/" + dll);
-            FileUtils.copy(srcFile, dstFile);
-            srcFile = new File(syswow64dlls, dll);
-            dstFile = new File(windowsDir, "syswow64/" + dll);
-            FileUtils.copy(srcFile, dstFile);
+            File[][] pairs = {{new File(system32dlls, dll), new File(windowsDir, "system32/" + dll)}, {new File(syswow64dlls, dll), new File(windowsDir, "syswow64/" + dll)}};
+            for (File[] pair : pairs) {
+                if (!pair[0].exists() && !FileUtils.isSymlink(pair[0])) continue;
+                failed.addAll(FileUtils.copyUntrusted(pair[0], wineDir, pair[1], rootDir));
+            }
         }
+        if (!failed.isEmpty())
+            com.winlator.cmod.core.ErrorReport.addSessionProblem("Wine's own DLLs not restored: " + String.join(", ", failed.subList(0, Math.min(8, failed.size()))) + (failed.size() > 8 ? "..." : ""));
    }
 
     private String getWineStartCommand() {

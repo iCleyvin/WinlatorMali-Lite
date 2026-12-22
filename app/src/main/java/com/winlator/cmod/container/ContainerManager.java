@@ -373,6 +373,11 @@ public class ContainerManager {
     // Winlator Mali Lite: a DLL that could not be copied is added to "failed" (name: reason), not skipped in silence.
     static int copyLayerDlls(File layerDir, boolean arm64ec, String srcName, String dstName, File containerDir, boolean overwriteBuiltins, OnExtractFileListener onExtractFileListener, List<String> failed) {
         File srcDir = new File(layerDir, "lib/wine/" + srcName);
+        // The layer is a package: a folder on this path that is a link out of it (to "/", to "../../") is not read.
+        if (srcDir.exists() && !com.winlator.cmod.core.PathSafety.isInside(layerDir, srcDir)) {
+            failed.add(srcName + ": " + srcDir + " leads out of the Wine layer, refused");
+            return 0;
+        }
 
         File[] srcfiles = srcDir.listFiles(file -> file.isFile());
         if (srcfiles == null) return 0;
@@ -392,8 +397,13 @@ public class ContainerManager {
                 dstFile = onExtractFileListener.onExtractFile(dstFile, 0);
                 if (dstFile == null) continue;
             }
-            // A layer's link to another of its own files is copied as that file; any other link is refused below.
-            if (FileUtils.isSymlink(file) && com.winlator.cmod.core.PathSafety.isInside(layerDir, file)) {
+            // Resolved, every folder on the way included: what leads out of the layer is not copied.
+            if (!com.winlator.cmod.core.PathSafety.isInside(layerDir, file)) {
+                failed.add(dstName + "/" + dllName + ": leads out of the Wine layer, refused");
+                continue;
+            }
+            // A layer's link to another of its own files is copied as that file.
+            if (FileUtils.isSymlink(file)) {
                 try {
                     file = file.getCanonicalFile();
                 } catch (java.io.IOException e) {
@@ -401,7 +411,7 @@ public class ContainerManager {
                 }
             }
             // The layer and the prefix both come from a package: no link in either is followed out of the container.
-            List<String> problems = onExtractFileListener == null ? FileUtils.copyUntrusted(file, dstFile, containerDir)
+            List<String> problems = onExtractFileListener == null ? FileUtils.copyUntrusted(file, layerDir, dstFile, containerDir)
                 : FileUtils.copy(file, dstFile) ? java.util.Collections.emptyList() : java.util.Collections.singletonList(dllName);
             if (problems.isEmpty()) written++;
             else failed.add(dstName + "/" + String.join(", ", problems));

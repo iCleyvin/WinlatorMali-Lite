@@ -567,6 +567,8 @@ public class ContentsManager {
             callback.onFailed(InstallFailedReason.ERROR_EXIST, new java.io.IOException(optDir + " is already there. Remove that version in Contents first."));
             return;
         }
+        if (!keepOnlyInnerLinks(srcDir, profile, callback)) return;
+
         // Moved, not copied: a copy left out the tarball's own links (lib/*.so -> ...), and a move keeps them as they are.
         optDir.getParentFile().mkdirs();
         if (srcDir.renameTo(optDir)) {
@@ -587,6 +589,52 @@ public class ContentsManager {
             callback.onFailed(InstallFailedReason.ERROR_UNKNOWN, new java.io.IOException("Could not copy " + srcDir + " to " + optDir
                 + " (free space: " + com.winlator.cmod.core.StringUtils.formatBytes(optDir.getUsableSpace()) + ")"));
         }
+    }
+
+    /**
+     * A package keeps only the links that lead to its own files: one out of it (to "/", "../../", another app folder)
+     * would let whatever reads it later read elsewhere. Those are removed and the player is told which; one that cannot
+     * be removed fails the install. Returns whether the install can go on.
+     */
+    private boolean keepOnlyInnerLinks(File packageDir, ContentProfile profile, OnInstallFinishedCallback callback) {
+        List<String> removed = removeLinksLeadingOut(packageDir);
+        for (String link : removed) {
+            if (!link.endsWith("(could not be removed)")) continue;
+            FileUtils.delete(packageDir);
+            callback.onFailed(InstallFailedReason.ERROR_UNKNOWN, new java.io.IOException("The package has a link that leads out of it and could not be removed: " + link));
+            return false;
+        }
+        if (!removed.isEmpty())
+            com.winlator.cmod.core.ErrorReport.report(context, "Links removed from " + profile.verName,
+                "These links in the package led out of it and were not installed:\n" + String.join("\n", removed.subList(0, Math.min(12, removed.size())))
+                    + (removed.size() > 12 ? "\n... (" + removed.size() + " in all)" : ""));
+        return true;
+    }
+
+    /** Deletes every link under root (links not followed) whose target, resolved, is outside root; returns "path -> target". */
+    static List<String> removeLinksLeadingOut(File root) {
+        List<String> removed = new ArrayList<>();
+        java.util.ArrayDeque<File> folders = new java.util.ArrayDeque<>();
+        folders.add(root);
+        while (!folders.isEmpty()) {
+            File[] children = folders.poll().listFiles();
+            if (children == null) continue;
+            for (File child : children) {
+                if (FileUtils.isSymlink(child)) {
+                    if (com.winlator.cmod.core.PathSafety.isInside(root, child)) continue;
+                    String target;
+                    try {
+                        target = java.nio.file.Files.readSymbolicLink(child.toPath()).toString();
+                    } catch (java.io.IOException e) {
+                        target = "?";
+                    }
+                    String path = root.toPath().relativize(child.toPath()) + " -> " + target;
+                    removed.add(child.delete() ? path : path + " (could not be removed)");
+                }
+                else if (child.isDirectory()) folders.add(child);
+            }
+        }
+        return removed;
     }
 
     /**
@@ -623,7 +671,7 @@ public class ContentsManager {
                     continue;
                 }
                 if (!src.exists() && !FileUtils.isSymlink(src)) continue;
-                failed.addAll(FileUtils.copyUntrusted(src, dst, rootDir));
+                failed.addAll(FileUtils.copyUntrusted(src, installDir, dst, rootDir));
             }
         } else {
             // Fallback for directory structures without explicit profile file lists
@@ -637,29 +685,29 @@ public class ContentsManager {
                 File x32Dir = new File(installDir, "x32");
                 if (!x32Dir.exists() && !FileUtils.isSymlink(x32Dir)) x32Dir = new File(installDir, "x86");
 
-                if (x64Dir.exists() || FileUtils.isSymlink(x64Dir)) failed.addAll(FileUtils.copyUntrusted(x64Dir, sys32, rootDir));
-                if (x32Dir.exists() || FileUtils.isSymlink(x32Dir)) failed.addAll(FileUtils.copyUntrusted(x32Dir, syswow64, rootDir));
+                if (x64Dir.exists() || FileUtils.isSymlink(x64Dir)) failed.addAll(FileUtils.copyUntrusted(x64Dir, installDir, sys32, rootDir));
+                if (x32Dir.exists() || FileUtils.isSymlink(x32Dir)) failed.addAll(FileUtils.copyUntrusted(x32Dir, installDir, syswow64, rootDir));
 
                 // If DLLs are placed directly in the install directory root
                 File[] rootFiles = installDir.listFiles();
                 if (rootFiles != null) {
                     for (File f : rootFiles) {
                         if (!f.getName().toLowerCase().endsWith(".dll") || f.isDirectory() && !FileUtils.isSymlink(f)) continue;
-                        failed.addAll(FileUtils.copyUntrusted(f, new File(sys32, f.getName()), rootDir));
-                        failed.addAll(FileUtils.copyUntrusted(f, new File(syswow64, f.getName()), rootDir));
+                        failed.addAll(FileUtils.copyUntrusted(f, installDir, new File(sys32, f.getName()), rootDir));
+                        failed.addAll(FileUtils.copyUntrusted(f, installDir, new File(syswow64, f.getName()), rootDir));
                     }
                 }
             } else if (profile.type == ContentProfile.ContentType.CONTENT_TYPE_BOX64) {
                 File box64Bin = new File(installDir, "box64");
                 if (box64Bin.exists() || FileUtils.isSymlink(box64Bin)) {
                     File dst = new File(binDir, "box64");
-                    List<String> problems = FileUtils.copyUntrusted(box64Bin, dst, rootDir);
+                    List<String> problems = FileUtils.copyUntrusted(box64Bin, installDir, dst, rootDir);
                     if (problems.isEmpty()) FileUtils.chmod(dst, 0755);
                     failed.addAll(problems);
                 }
             } else if (profile.type == ContentProfile.ContentType.CONTENT_TYPE_WOWBOX64) {
                 File wowDll = new File(installDir, "wowbox64.dll");
-                if (wowDll.exists() || FileUtils.isSymlink(wowDll)) failed.addAll(FileUtils.copyUntrusted(wowDll, new File(sys32, "wowbox64.dll"), rootDir));
+                if (wowDll.exists() || FileUtils.isSymlink(wowDll)) failed.addAll(FileUtils.copyUntrusted(wowDll, installDir, new File(sys32, "wowbox64.dll"), rootDir));
             }
         }
 
@@ -707,6 +755,7 @@ public class ContentsManager {
             callback.onFailed(InstallFailedReason.ERROR_EXIST, new java.io.IOException(installPath + " is already there. Remove that version in Contents first."));
             return;
         }
+        if (!keepOnlyInnerLinks(stagingDir, profile, callback)) return;
 
         if (!installPath.mkdirs()) {
             callback.onFailed(InstallFailedReason.ERROR_UNKNOWN, new java.io.IOException("Could not create the folder " + installPath));

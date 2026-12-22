@@ -247,12 +247,27 @@ public abstract class FileUtils {
      * Winlator Mali Lite: copies a file or folder that came from a package (a .wcp, a download) to dst, which must end
      * up inside dstRoot. No link in the source is followed or copied; a link at a target file is replaced, not
      * written through; and every target is checked, links resolved, to be inside dstRoot before anything is written
-     * (a folder link that stays inside, such as home/xuser, is kept).
+     * (a folder link that stays inside, such as home/xuser, is kept). The source itself, every folder on its path
+     * resolved, must be inside srcRoot (the package): a link in a middle folder of the path is not followed out either.
      * Returns what could not be copied ("path: why"); empty when everything was.
      */
-    public static java.util.List<String> copyUntrusted(File src, File dst, File dstRoot) {
+    public static java.util.List<String> copyUntrusted(File src, File srcRoot, File dst, File dstRoot) {
         java.util.List<String> failed = new java.util.ArrayList<>();
-        copyUntrusted(src, dst, dstRoot, src.getName(), failed);
+        String name = src.getName();
+        if (!PathSafety.isInside(srcRoot, src)) {
+            failed.add(name + ": " + src + " leads out of " + srcRoot + ", refused");
+            return failed;
+        }
+        // The package's own link to one of its own files (resolved inside it, checked just above) is that file.
+        if (isSymlink(src)) {
+            try {
+                File target = src.getCanonicalFile();
+                if (target.isFile()) src = target;
+            } catch (IOException e) {
+                // Left as the link: refused below with its name.
+            }
+        }
+        copyUntrusted(src, dst, dstRoot, name, failed);
         return failed;
     }
 
