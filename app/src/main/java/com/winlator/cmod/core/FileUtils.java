@@ -302,9 +302,10 @@ public abstract class FileUtils {
      * Winlator Mali Lite: copies a file or folder that came from a package (a .wcp, a download) to dst, which must end
      * up inside dstRoot. A link in the source, at any depth, is copied as the file or folder it leads to when that is
      * inside srcRoot (the package); one that leads out of it, or to nothing, is not copied and is reported. No link
-     * is copied as a link. A folder reached through links is copied once per call: a second link to it, or a link back
-     * into a folder being copied (a loop), adds nothing that is not already copied, so it is skipped (logged, not a
-     * failure). A copy past maxUntrustedEntries or maxUntrustedBytes stops with that said. A link at a target file is
+     * is copied as a link. Every link gets its copy at its own place (x32 -> x86 and lib32 -> x86 both); only a link
+     * back into a folder being copied (a loop) adds nothing that is not already there, so it is skipped (logged, not
+     * a failure). A package that multiplies itself through links stops at maxUntrustedEntries or maxUntrustedBytes,
+     * with that said. A link at a target file is
      * replaced, not written through; and every target is checked, links resolved, to be inside dstRoot before anything
      * is written (a folder link that stays inside, such as home/xuser, is kept). The source itself, every folder on its
      * path resolved, must be inside srcRoot: a link in a middle folder of the path is not followed out either. Returns
@@ -317,21 +318,21 @@ public abstract class FileUtils {
             copy.failed.add(name + ": " + src + " leads out of " + srcRoot + ", refused");
             return copy.failed;
         }
-        copy.copy(src, dst, name, false);
+        copy.copy(src, dst, name);
         return copy.failed;
     }
 
-    // Far above any real package (a Proton layer is some 10,000 files and 2 GB); a package made to multiply itself
-    // through links stops here instead of filling the phone. Not final so the tests can lower them.
-    static long maxUntrustedEntries = 200_000;
-    static long maxUntrustedBytes = 16L << 30;
+    // Far above anything copied this way (a component's folders hold tens of files; a whole Proton layer would be
+    // some 10,000 files and 2 GB); a package made to multiply itself through links stops here, said, before it fills
+    // the phone. Not final so the tests can lower them.
+    static long maxUntrustedEntries = 50_000;
+    static long maxUntrustedBytes = 8L << 30;
 
     private static final class UntrustedCopy {
         final File srcRoot, dstRoot;
         final java.util.List<String> failed = new java.util.ArrayList<>();
-        // The folders being copied on the way here (a link back into one is a loop), and those already copied
-        // through a link in this call.
-        final java.util.Set<String> open = new java.util.HashSet<>(), throughLink = new java.util.HashSet<>();
+        // The folders being copied on the way here: a link back into one is a loop.
+        final java.util.Set<String> open = new java.util.HashSet<>();
         long entries, bytes;
         boolean stopped;
 
@@ -340,7 +341,7 @@ public abstract class FileUtils {
             this.dstRoot = dstRoot;
         }
 
-        void copy(File src, File dst, String name, boolean viaLink) {
+        void copy(File src, File dst, String name) {
             if (stopped) return;
             // The package's own link to one of its own files or folders is copied as that file or folder.
             if (isSymlink(src)) {
@@ -355,7 +356,6 @@ public abstract class FileUtils {
                     return;
                 }
                 src = target;
-                viaLink = true;
             }
             boolean folder = src.isDirectory();
             if (!folder && !src.isFile()) {
@@ -371,11 +371,11 @@ public abstract class FileUtils {
                 failed.add(name + ": its target " + dst + " leads out of " + dstRoot + ", not copied");
                 return;
             }
-            if (folder) copyFolder(src, dst, name, viaLink);
+            if (folder) copyFolder(src, dst, name);
             else copyFile(src, dst, name);
         }
 
-        private void copyFolder(File src, File dst, String name, boolean viaLink) {
+        private void copyFolder(File src, File dst, String name) {
             String key;
             try {
                 key = src.getCanonicalPath();
@@ -384,10 +384,6 @@ public abstract class FileUtils {
             }
             if (open.contains(key)) {
                 Log.d("FileUtils", name + " leads back into " + key + ", which is being copied: skipped");
-                return;
-            }
-            if (viaLink && !throughLink.add(key)) {
-                Log.d("FileUtils", name + " leads to " + key + ", already copied through another link: skipped");
                 return;
             }
             if (!dst.isDirectory() && !dst.mkdirs()) {
@@ -401,7 +397,7 @@ public abstract class FileUtils {
             }
             open.add(key);
             try {
-                for (String child : names) copy(new File(src, child), new File(dst, child), name + "/" + child, false);
+                for (String child : names) copy(new File(src, child), new File(dst, child), name + "/" + child);
             } finally {
                 open.remove(key);
             }
